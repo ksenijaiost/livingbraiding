@@ -322,6 +322,20 @@ def _master_visit_step1_template_response(
         "kudri": float(pku.price_per_gram) if pku else 0.0,
     }
     cid_prev = _visit_kit_preview_client_id(form_prefill, selected_client)
+    own_usage_map: dict[int, dict[str, Any]] = {}
+    if is_edit and edit_visit_id:
+        from app.visit_kit_own_usage import visit_own_kit_usage_map
+
+        own_usage_map = visit_own_kit_usage_map(db, int(edit_visit_id))
+
+    def _kit_preview(kid: int) -> dict[str, Any] | None:
+        return kit_suggest_dict_for_kit_id(
+            db,
+            kid,
+            for_client_id=cid_prev,
+            own_usage=own_usage_map.get(int(kid)),
+        )
+
     stock_lines_initial = _stock_kit_lines_initial_for_template(form_prefill)
     stock_kit_lines_preview: list[dict[str, Any] | None] = []
     for item in stock_lines_initial:
@@ -331,19 +345,41 @@ def _master_visit_step1_template_response(
         except (TypeError, ValueError):
             ik = 0
         if ik > 0:
-            stock_kit_lines_preview.append(
-                kit_suggest_dict_for_kit_id(db, ik, for_client_id=cid_prev)
-            )
+            stock_kit_lines_preview.append(_kit_preview(ik))
         else:
             stock_kit_lines_preview.append(None)
     stock_kit_preview: dict[str, Any] | None = None
     sk_raw = (form_prefill.get("stock_kit_id") or "").strip()
     if sk_raw.isdigit():
-        stock_kit_preview = kit_suggest_dict_for_kit_id(db, int(sk_raw), for_client_id=cid_prev)
+        stock_kit_preview = _kit_preview(int(sk_raw))
     extra_stock_kit_preview: dict[str, Any] | None = None
     ex_raw = (form_prefill.get("own_extra_stock_kit_id") or "").strip()
     if ex_raw.isdigit():
-        extra_stock_kit_preview = kit_suggest_dict_for_kit_id(db, int(ex_raw), for_client_id=cid_prev)
+        extra_stock_kit_preview = _kit_preview(int(ex_raw))
+
+    line_stock_kit_previews: dict[str, list[dict[str, Any] | None]] = {}
+    # line_N_stock_kit_lines_json → превью (на edit — с own_usage) для доп. услуг
+    for key, raw in form_prefill.items():
+        m = re.match(r"^line_(\d+)_stock_kit_lines_json$", key)
+        if not m:
+            continue
+        idx = m.group(1)
+        try:
+            arr = json.loads(raw or "[]")
+        except Exception:
+            arr = []
+        previews: list[dict[str, Any] | None] = []
+        if isinstance(arr, list):
+            for item in arr:
+                if not isinstance(item, dict):
+                    previews.append(None)
+                    continue
+                try:
+                    ik = int(item.get("kit_id") or 0)
+                except (TypeError, ValueError):
+                    ik = 0
+                previews.append(_kit_preview(ik) if ik > 0 else None)
+        line_stock_kit_previews[idx] = previews
     force_visit_multi_masters = UserRole.MASTER not in current_user.roles
     if force_visit_multi_masters:
         form_prefill = dict(form_prefill)
@@ -384,6 +420,7 @@ def _master_visit_step1_template_response(
             stock_kit_preview=stock_kit_preview,
             stock_lines_initial=stock_lines_initial,
             stock_kit_lines_preview=stock_kit_lines_preview,
+            line_stock_kit_previews=line_stock_kit_previews,
             extra_stock_kit_preview=extra_stock_kit_preview,
             salon_cut_pct=salon_cut_pct,
             material_price_per_gram_json=json.dumps(material_price_per_gram, ensure_ascii=False),

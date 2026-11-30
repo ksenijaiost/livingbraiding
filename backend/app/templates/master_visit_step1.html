@@ -409,7 +409,7 @@
               {% endif %}
             </div>
             <input type="hidden" class="vsk-kit-id" value="{% if line.kit_id %}{{ line.kit_id }}{% endif %}" />
-            <input type="hidden" class="vsk-breakdown" value="" />
+            <input type="hidden" class="vsk-breakdown" value="{{ line.breakdown|tojson|e if line.breakdown else '' }}" />
             <label>Комплект *</label>
             <div class="row" style="align-items: flex-end;">
               <div style="flex:1;">
@@ -980,12 +980,22 @@
       const cidEl = document.getElementById('existing_client_id');
       const cid = cidEl && (cidEl.value || '').trim();
       if (cid && /^\d+$/.test(cid)) params.set('client_id', cid);
+      {% if is_edit and edit_visit_id %}
+      params.set('edit_visit_id', '{{ edit_visit_id }}');
+      {% endif %}
       return '/master/kits/suggest?' + params.toString();
     }
     function stockLineForVisitKit(k) {
-      const free = parseInt(String(k.pieces_available ?? '0'), 10) || 0;
+      const freeRaw = parseInt(String(k.pieces_available ?? '0'), 10) || 0;
+      const ownUsed = parseInt(String(k.own_used_total ?? '0'), 10) || 0;
+      const freeOnly = Math.max(0, freeRaw - ownUsed);
       const rc = parseInt(String(k.reserved_for_selected_client ?? '0'), 10) || 0;
-      let part = 'остаток свободно ' + free;
+      let part;
+      if (ownUsed > 0) {
+        part = 'свободно ' + freeOnly + ' + списано в этом визите ' + ownUsed;
+      } else {
+        part = 'остаток свободно ' + freeRaw;
+      }
       if (rc > 0) part += ', резерв для этого клиента: ' + rc + ' шт.';
       return (k.sku || '') + ' — ' + (k.title || '') + ' (' + part + ')';
     }
@@ -1449,6 +1459,7 @@
     const stockKitLinesPreviewInitial = {{ stock_kit_lines_preview | tojson }};
     const stockKitPreviewInitial = {{ stock_kit_preview | tojson }};
     const extraStockKitPreviewInitial = {{ extra_stock_kit_preview | tojson }};
+    const lineStockKitPreviews = {{ (line_stock_kit_previews or {}) | tojson }};
 
     let selectedExtraStockKit = extraStockKitPreviewInitial;
     function initVisitStockRowsFromPreview() {
@@ -3185,6 +3196,12 @@
             lines = [{ kit_id: parseInt(sid, 10), use_entire: !!(document.querySelector('input[name="line_' + idx + '_stock_use_entire"]') || {}).checked }];
           }
         }
+        var prevs = (lineStockKitPreviews && lineStockKitPreviews[String(idx)]) || [];
+        lines.forEach(function (ln, i) {
+          if (prevs[i] && typeof prevs[i] === 'object' && prevs[i].id) {
+            ln._kit_initial = prevs[i];
+          }
+        });
         LbKitStockPick.initStockKitWrap(stockWrap, Object.assign({}, kitPickOpts(), { initialLines: lines }));
         stockWrap.querySelectorAll('.lb-kit-stock-row, .visit-stock-kit-row').forEach(function (kitRow) {
           if (window.LbKitStockPick) LbKitStockPick.syncEntireUi(kitRow);

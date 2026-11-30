@@ -350,11 +350,8 @@ def _apply_stock_kit_usage(
     if kit_inventory_is_keyed(db, int(kit.id)):
         price_map, meta_by_key, _labels = load_catalog_kit_maps(db)
         comp = parse_composition_totals(kit)
-        if mutate_stock:
-            release_client_kit_reserves_into_free_pool(db, kit=kit, client_id=client_id)
-            db.flush()
-        stock_map = blank_stock_qty_map(db, int(kit.id))
-        max_by_key = max_take_by_key_for_client(db, kit=kit, client_id=client_id, stock_map=stock_map)
+        stock_map_free = blank_stock_qty_map(db, int(kit.id))
+        max_by_key = max_take_by_key_for_client(db, kit=kit, client_id=client_id, stock_map=stock_map_free)
         bd = build_usage_breakdown_keyed(
             use_entire=use_entire,
             blanks_used=blanks_used,
@@ -365,6 +362,23 @@ def _apply_stock_kit_usage(
         if ntot <= 0:
             raise ValueError("Укажите количество заготовок или «весь комплект»")
         if mutate_stock:
+            need_reserve = any(int(bd.get(kk, 0)) > int(stock_map_free.get(kk, 0)) for kk in bd)
+            if need_reserve:
+                release_client_kit_reserves_into_free_pool(db, kit=kit, client_id=client_id)
+                db.flush()
+                stock_map_free = blank_stock_qty_map(db, int(kit.id))
+                max_by_key = max_take_by_key_for_client(
+                    db, kit=kit, client_id=client_id, stock_map=stock_map_free
+                )
+                bd = build_usage_breakdown_keyed(
+                    use_entire=use_entire,
+                    blanks_used=blanks_used,
+                    usage_by_key=usage_by_key,
+                    max_by_key=max_by_key,
+                )
+                ntot = sum(int(v) for v in bd.values())
+                if ntot <= 0:
+                    raise ValueError("Укажите количество заготовок или «весь комплект»")
             decrement_blank_stock_keys(db, int(kit.id), bd)
             sync_kit_pieces_available_from_blank_lines(db, kit)
         from app.kit_composition_lines import composition_has_v2_lines, keyed_client_price_selected_v2
@@ -415,25 +429,27 @@ def _apply_stock_kit_usage(
             )
         )
         reserved_for_client = int(total or 0)
-        if mutate_stock and reserved_for_client > 0:
-            rows = list(
-                db.scalars(
-                    select(KitReserve)
-                    .where(
-                        KitReserve.kit_id == int(kit.id),
-                        KitReserve.reserved_for_client_id == cid,
-                    )
-                    .order_by(KitReserve.id.asc())
-                ).all()
-            )
-            for r in rows:
-                db.delete(r)
-            kit.pieces_available = int(kit.pieces_available or 0) + int(reserved_for_client)
-            avail = int(kit.pieces_available or 0)
-            reserved_for_client = 0
 
     max_for_client = int(avail or 0) + int(reserved_for_client or 0)
     n = max_for_client if use_entire else int(blanks_used or 0)
+    if mutate_stock and reserved_for_client > 0 and n > int(avail or 0):
+        rows = list(
+            db.scalars(
+                select(KitReserve)
+                .where(
+                    KitReserve.kit_id == int(kit.id),
+                    KitReserve.reserved_for_client_id == cid,
+                )
+                .order_by(KitReserve.id.asc())
+            ).all()
+        )
+        for r in rows:
+            db.delete(r)
+        kit.pieces_available = int(kit.pieces_available or 0) + int(reserved_for_client)
+        avail = int(kit.pieces_available or 0)
+        reserved_for_client = 0
+        max_for_client = int(avail or 0)
+        n = max_for_client if use_entire else int(blanks_used or 0)
     kit_cost_full = max(0.0, float(kit.cost_total or 0.0))
     max_disc_margin = max(0.0, price - kit_cost_full)
     pct = max(0, min(100, int(kit.discount_percent or 0)))
@@ -1521,15 +1537,34 @@ def _reserved_by_key_loaded(kit: Kit, client_id: int) -> dict[str, int]:
     return out
 
 
+def _normalize_own_usage(own_usage: dict[str, Any] | None) -> tuple[int, dict[str, int]]:
+    if not own_usage:
+        return 0, {}
+    pieces = int(own_usage.get("pieces") or 0)
+    raw_bk = own_usage.get("by_key") or {}
+    by_key: dict[str, int] = {}
+    if isinstance(raw_bk, dict):
+        for kk, vv in raw_bk.items():
+            q = int(vv or 0)
+            if q > 0:
+                by_key[str(kk)] = q
+    return max(0, pieces), by_key
+
+
 def kit_suggest_dict_for_kit(
     db: Session,
     k: Kit,
     *,
     for_client_id: int | None,
     suggest_ctx: dict[str, Any] | None = None,
+    own_usage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Одна строка подсказки «из наличия» (как в suggest_kits_for_stock)."""
+    """Одна строка подсказки «из наличия» (как в suggest_kits_for_stock).
+
+    own_usage: {"pieces": int, "by_key": {key: qty}} — уже списано этим визитом (кредит «Доступно»).
+    """
     cid = int(for_client_id) if for_client_id is not None and int(for_client_id) > 0 else None
+    own_pieces, own_by_key = _normalize_own_usage(own_usage)
     res_label = kit_reserved_for_visit_label(k)
     sp = k.stock_price_total
     has_price = sp is not None and float(sp) > 0
@@ -1544,12 +1579,13 @@ def kit_suggest_dict_for_kit(
         inventory_keyed = kit_inventory_is_keyed(db, int(k.id))
     else:
         inventory_keyed = int(k.id) in stock_by_kit
+    pieces_available = int(k.pieces_available or 0) + int(own_pieces)
     out: dict[str, Any] = {
         "id": k.id,
         "sku": k.sku,
         "title": k.title,
         "pieces_total": int(k.pieces_total or 0),
-        "pieces_available": k.pieces_available,
+        "pieces_available": pieces_available,
         "reserved_for_selected_client": reserved_for_c,
         "stock_price_total": float(sp or 0.0),
         "discount_percent": dp,
@@ -1559,6 +1595,7 @@ def kit_suggest_dict_for_kit(
         "inventory_keyed": inventory_keyed,
         "per_key": [],
         "composition_requires_blank_stock": False,
+        "own_used_total": int(own_pieces),
     }
     comp = parse_composition_totals(k)
     if comp and int(k.pieces_available or 0) > 0 and not inventory_keyed:
@@ -1581,6 +1618,9 @@ def kit_suggest_dict_for_kit(
     max_by = max_take_by_key_for_client(
         db, kit=k, client_id=cid, stock_map=sm, reserved_by_key=reserved_by_key
     )
+    for kk, qown in own_by_key.items():
+        sm[kk] = int(sm.get(kk, 0)) + int(qown)
+        max_by[kk] = int(max_by.get(kk, 0)) + int(qown)
     cond_meta = _per_key_condition_meta(k)
     inv_comp = inventory_qty_by_key_from_kit(k) or comp
     unit_stock = keyed_stock_unit_prices_from_catalog_weights(
@@ -1590,10 +1630,10 @@ def kit_suggest_dict_for_kit(
         composition_qty=inv_comp if inv_comp else comp,
         price_map=price_map,
         meta_by_key=meta_by_key,
-        extra_keys=list(set(sm.keys()) | set(max_by.keys())),
+        extra_keys=list(set(sm.keys()) | set(max_by.keys()) | set(own_by_key.keys())),
     )
     hints: list[dict[str, Any]] = []
-    keys = sorted(set(sm.keys()) | set(max_by.keys()))
+    keys = sorted(set(sm.keys()) | set(max_by.keys()) | set(own_by_key.keys()))
     for kk in keys:
         cm = cond_meta.get(kk) or cond_meta.get("*") or {}
         stock_unit = unit_stock.get(kk)
@@ -1610,6 +1650,7 @@ def kit_suggest_dict_for_kit(
                 "key": kk,
                 "qty_free": int(sm.get(kk, 0)),
                 "qty_max_for_client": int(max_by.get(kk, 0)),
+                "own_used": int(own_by_key.get(kk, 0)),
                 "price_per_piece": float(catalog_unit) if catalog_unit is not None else None,
                 "stock_price_per_piece": float(stock_unit) if stock_unit is not None else None,
                 "label": label_by_key.get(kk) or label_by_key.get(base_k, kk),
@@ -1623,7 +1664,11 @@ def kit_suggest_dict_for_kit(
 
 
 def kit_suggest_dict_for_kit_id(
-    db: Session, kit_id: int, *, for_client_id: int | None
+    db: Session,
+    kit_id: int,
+    *,
+    for_client_id: int | None,
+    own_usage: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Загрузка комплекта по id для префилла формы визита (предпросмотр себестоимости)."""
     k = db.scalar(
@@ -1636,7 +1681,7 @@ def kit_suggest_dict_for_kit_id(
     )
     if not k:
         return None
-    return kit_suggest_dict_for_kit(db, k, for_client_id=for_client_id)
+    return kit_suggest_dict_for_kit(db, k, for_client_id=for_client_id, own_usage=own_usage)
 
 
 def kit_reserve_hint_by_id(db: Session, kit_id: int | None) -> str | None:
@@ -1723,44 +1768,76 @@ def _empty_suggest_ids(db: Session, cid: int | None, limit: int) -> list[int]:
 
 
 def suggest_kits_for_stock(
-    db: Session, q: str, *, limit: int = 30, for_client_id: int | None = None
+    db: Session,
+    q: str,
+    *,
+    limit: int = 30,
+    for_client_id: int | None = None,
+    own_usage_map: dict[int, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Подсказки для мастера: комплекты в наличии, фильтр по артикулу или названию.
 
     Пустой запрос не обходит весь склад: сначала резервы клиента, затем короткий
     список из наличия (не больше EMPTY_SUGGEST_LIMIT). Прайс и остатки по ключам
     читаются одним запросом на весь ответ.
+
+    own_usage_map: kit_id → own_usage для кредита при редактировании визита.
     """
     needle = (q or "").strip()
     cid = int(for_client_id) if for_client_id is not None and int(for_client_id) > 0 else None
+    own_map = {int(k): v for k, v in (own_usage_map or {}).items()}
+    own_ids = [kid for kid, u in own_map.items() if int((u or {}).get("pieces") or 0) > 0]
     if not needle:
         ids = _empty_suggest_ids(db, cid, min(limit, EMPTY_SUGGEST_LIMIT))
-        rows = _load_suggest_kits(db, ids)
+        for kid in own_ids:
+            if kid not in ids:
+                ids.append(kid)
+        rows = _load_suggest_kits(db, ids[: max(limit, len(ids))])
     else:
+        avail_clause = [Kit.pieces_available > 0]
+        if own_ids:
+            avail_clause.append(Kit.id.in_(own_ids))
+        if cid is not None:
+            avail_clause.append(
+                exists().where(
+                    KitReserve.kit_id == Kit.id,
+                    KitReserve.reserved_for_client_id == cid,
+                    KitReserve.pieces_reserved > 0,
+                )
+            )
         stmt = (
             select(Kit)
             .where(
                 Kit.is_archived.is_(False),
                 Kit.is_active.is_(True),
                 or_(Kit.sku.ilike(f"%{needle}%"), Kit.title.ilike(f"%{needle}%")),
-                or_(
-                    Kit.pieces_available > 0,
-                    exists().where(
-                        KitReserve.kit_id == Kit.id,
-                        KitReserve.reserved_for_client_id == cid,
-                        KitReserve.pieces_reserved > 0,
-                    )
-                    if cid is not None
-                    else Kit.pieces_available > 0,
-                ),
+                or_(*avail_clause),
             )
             .options(*_SUGGEST_LOAD)
             .order_by(Kit.sku.asc())
             .limit(limit)
         )
         rows = list(db.scalars(stmt).all())
+        have = {int(k.id) for k in rows}
+        missing = [kid for kid in own_ids if kid not in have]
+        if missing:
+            extra = _load_suggest_kits(db, missing)
+            # Фильтр по needle для своих комплектов, не попавших в основной SELECT
+            needle_l = needle.lower()
+            for k in extra:
+                if needle_l in (k.sku or "").lower() or needle_l in (k.title or "").lower():
+                    rows.append(k)
     ctx = _suggest_context(db, rows)
-    out = [kit_suggest_dict_for_kit(db, k, for_client_id=cid, suggest_ctx=ctx) for k in rows]
+    out = [
+        kit_suggest_dict_for_kit(
+            db,
+            k,
+            for_client_id=cid,
+            suggest_ctx=ctx,
+            own_usage=own_map.get(int(k.id)),
+        )
+        for k in rows
+    ]
     if cid is not None:
         out.sort(
             key=lambda d: (
