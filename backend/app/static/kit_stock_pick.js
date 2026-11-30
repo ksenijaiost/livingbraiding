@@ -145,10 +145,29 @@
       syncEntireUi(rowEl);
       return;
     }
+    var hint = wrap.querySelector(".lb-kit-edit-qty-hint");
+    var ownTotal = parseInt(String(kit.own_used_total || 0), 10) || 0;
+    if (ownTotal > 0) {
+      if (!hint) {
+        hint = document.createElement("p");
+        hint.className = "muted lb-kit-edit-qty-hint";
+        hint.style.cssText = "font-size:12px;margin:0 0 6px;";
+        wrap.insertBefore(hint, wrap.firstChild);
+      }
+      hint.textContent = "Укажите итоговое количество для визита.";
+      hint.style.display = "";
+    } else if (hint) {
+      hint.style.display = "none";
+    }
     var init = initialBreakdown && typeof initialBreakdown === "object" ? initialBreakdown : {};
     perKey.forEach(function (pk) {
       var key = String(pk.key || "");
       var avail = parseInt(String(pk.qty_max_for_client != null ? pk.qty_max_for_client : pk.qty_free || 0), 10) || 0;
+      var ownUsed = parseInt(String(pk.own_used || 0), 10) || 0;
+      var availLabel = String(avail);
+      if (ownUsed > 0) {
+        availLabel += ' <span class="muted" style="font-size:11px;">(из них ' + ownUsed + " уже списаны этим визитом)</span>";
+      }
       var takeVal = init[key] != null ? String(init[key]) : "";
       var tr = document.createElement("tr");
       tr.innerHTML =
@@ -158,7 +177,7 @@
         (usedPctLabel(pk) !== "—" ? " · " + esc(usedPctLabel(pk)) : "") +
         "</td>" +
         '<td style="padding:4px 6px;">' +
-        avail +
+        availLabel +
         "</td>" +
         '<td style="padding:4px 6px;"><input type="number" class="lb-kit-bd-take" data-kit-key="' +
         esc(key) +
@@ -574,13 +593,18 @@
 
   function initStockKitWrap(wrapEl, opts) {
     if (!wrapEl) return;
+    var initialLines = (opts && opts.initialLines) || [];
+    var want = Math.max(1, initialLines.length);
     var rows = wrapEl.querySelectorAll(".lb-kit-stock-row, .visit-stock-kit-row");
-    if (!rows.length) {
-      wrapEl.insertAdjacentHTML("beforeend", stockKitRowHtml({ index: 1, showRemove: false }));
+    while (rows.length < want) {
+      wrapEl.insertAdjacentHTML(
+        "beforeend",
+        stockKitRowHtml({ index: rows.length + 1, showRemove: rows.length > 0 })
+      );
       rows = wrapEl.querySelectorAll(".lb-kit-stock-row, .visit-stock-kit-row");
     }
     rows.forEach(function (row, i) {
-      var lineData = (opts && opts.initialLines && opts.initialLines[i]) || null;
+      var lineData = initialLines[i] || null;
       var rowOpts = Object.assign({}, opts || {}, {
         wrapEl: wrapEl,
         initialKit: lineData && lineData._kit_initial ? lineData._kit_initial : null,
@@ -590,6 +614,12 @@
         if (hid && lineData.kit_id) hid.value = String(lineData.kit_id);
         var ue = row.querySelector(".lb-kit-use-entire, .vsk-use-entire");
         if (ue) ue.checked = !!lineData.use_entire;
+        var entireR = row.querySelector('.lb-kit-mode-radio[data-mode="entire"]');
+        var pieceR = row.querySelector('.lb-kit-mode-radio[data-mode="piece"]');
+        if (entireR && pieceR) {
+          entireR.checked = !!lineData.use_entire;
+          pieceR.checked = !lineData.use_entire;
+        }
         var bu = row.querySelector(".lb-kit-blanks-simple, .vsk-blanks-used");
         if (bu && lineData.blanks_used) bu.value = String(lineData.blanks_used);
         var bdHid = row.querySelector(".vsk-breakdown, .lb-kit-breakdown-hidden");

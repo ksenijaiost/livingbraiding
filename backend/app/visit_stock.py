@@ -16,6 +16,8 @@ from app.kit_blank_stock_core import (
 def _revert_kit_usages(
     db: Session,
     usages: list[VisitKitUsage],
+    *,
+    force_full: bool = False,
 ) -> tuple[bool, str]:
     if not usages:
         return True, ""
@@ -28,7 +30,12 @@ def _revert_kit_usages(
         if pieces <= 0:
             continue
         bd = parse_usage_breakdown_json(getattr(u, "usage_breakdown_json", None))
-        revert_pieces, revert_bd = planned_kit_stock_revert_pieces(db, kit, pieces, bd)
+        if force_full:
+            # Редактирование визита: вернуть ровно списанное (приход после визита
+            # не должен блокировать откат через эвристику stock≥composition).
+            revert_pieces, revert_bd = pieces, bd
+        else:
+            revert_pieces, revert_bd = planned_kit_stock_revert_pieces(db, kit, pieces, bd)
         kit_rows.append((kit, revert_pieces, revert_bd))
     for kit, pieces, bd in kit_rows:
         if pieces > 0:
@@ -40,11 +47,16 @@ def _revert_kit_usages(
     return True, ""
 
 
-def visit_service_revert_stock(db: Session, visit_service_id: int) -> tuple[bool, str]:
+def visit_service_revert_stock(
+    db: Session,
+    visit_service_id: int,
+    *,
+    force_full: bool = False,
+) -> tuple[bool, str]:
     usages = list(
         db.scalars(select(VisitKitUsage).where(VisitKitUsage.visit_service_id == visit_service_id)).all()
     )
-    return _revert_kit_usages(db, usages)
+    return _revert_kit_usages(db, usages, force_full=force_full)
 
 
 def visit_cancel_revert_stock(db: Session, visit: Visit) -> tuple[bool, str]:

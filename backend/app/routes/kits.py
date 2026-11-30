@@ -314,12 +314,28 @@ def _kit_clear_modal_items(kit: Kit, display_tz: str) -> list[dict[str, Any]]:
 def master_kits_suggest(
     q: str = "",
     client_id: int | None = Query(default=None, ge=1),
+    edit_visit_id: int | None = Query(default=None, ge=1),
     current_user: AuthUser = Depends(require_role(UserRole.MASTER, UserRole.ADMIN, UserRole.ADMIN_SUPER)),
     db: Session = Depends(get_db),
 ):
     set_statement_timeout(db, 15)
+    own_usage_map = None
+    if edit_visit_id:
+        from app.db.models import Visit
+        from app.visit_edit_policy import visit_edit_policy
+        from app.visit_kit_own_usage import visit_own_kit_usage_map
+
+        visit = db.get(Visit, int(edit_visit_id))
+        if visit is None:
+            raise HTTPException(status_code=404, detail="Визит не найден")
+        policy = visit_edit_policy(visit, current_user, db)
+        if not policy.can_edit:
+            raise HTTPException(status_code=403, detail=policy.message_when_blocked or "Недостаточно прав")
+        own_usage_map = visit_own_kit_usage_map(db, int(edit_visit_id))
     try:
-        kits = suggest_kits_for_stock(db, q, for_client_id=client_id)
+        kits = suggest_kits_for_stock(
+            db, q, for_client_id=client_id, own_usage_map=own_usage_map
+        )
     except OperationalError:
         db.rollback()
         return JSONResponse({"kits": []}, status_code=503)

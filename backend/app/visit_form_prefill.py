@@ -71,12 +71,45 @@ def _stock_lines_from_usages(db: Session, usages: list[VisitKitUsage]) -> list[d
     return lines
 
 
+def _usage_breakdown_dict(u: VisitKitUsage) -> dict[str, Any] | None:
+    raw = getattr(u, "usage_breakdown_json", None)
+    if not raw:
+        return None
+    try:
+        bd = json.loads(raw)
+        return bd if isinstance(bd, dict) else None
+    except Exception:
+        return None
+
+
+def _force_piece_lines_for_edit(lines: list[dict[str, Any]], usages: list[VisitKitUsage]) -> None:
+    """На редактировании «весь комплект» → поштучно с точным breakdown (не списать приход)."""
+    by_kid: dict[int, VisitKitUsage] = {}
+    for u in usages:
+        by_kid[int(u.kit_id)] = u
+    for line in lines:
+        if not line.get("use_entire"):
+            continue
+        line["use_entire"] = False
+        kid = line.get("kit_id")
+        u = by_kid.get(int(kid)) if kid is not None else None
+        if u is not None:
+            line["blanks_used"] = int(u.pieces_used or 0)
+            bd = _usage_breakdown_dict(u)
+            if bd:
+                line["breakdown"] = bd
+            elif not line.get("breakdown"):
+                line["breakdown"] = None
+
+
 def _apply_kit_to_line_fp(
     fp: dict[str, str],
     prefix: str,
     payload: VisitServiceDetailsPayload,
     usages: list[VisitKitUsage],
     db: Session,
+    *,
+    force_piece_on_edit: bool = False,
 ) -> None:
     kit = payload.kit
     if kit is None:
@@ -88,33 +121,43 @@ def _apply_kit_to_line_fp(
         if not stocks and kit.from_stock:
             stocks = [kit.from_stock]
         lines: list[dict[str, Any]] = []
-        usage_by_kid = {int(u.kit_id): u for u in usages}
+        unused_usages = list(usages)
+        usage_by_kid: dict[int, list[VisitKitUsage]] = {}
+        for u in usages:
+            usage_by_kid.setdefault(int(u.kit_id), []).append(u)
         for fs in stocks:
             kid = None
             if fs.sku:
                 k = db.scalar(select(Kit.id).where(Kit.sku == fs.sku).limit(1))
                 if k:
                     kid = int(k)
-            if kid is None and usage_by_kid:
-                kid = next(iter(usage_by_kid.keys()), None)
+            u: VisitKitUsage | None = None
+            if kid is not None and usage_by_kid.get(kid):
+                u = usage_by_kid[kid].pop(0)
+                if u in unused_usages:
+                    unused_usages.remove(u)
+            elif kid is None and unused_usages:
+                u = unused_usages.pop(0)
+                kid = int(u.kit_id)
             bd = fs.usage_by_key
-            if kid and kid in usage_by_kid:
-                u = usage_by_kid[kid]
-                if not bd and u.usage_breakdown_json:
-                    try:
-                        bd = json.loads(u.usage_breakdown_json)
-                    except Exception:
-                        bd = None
+            blanks = int(fs.blanks_used or 0)
+            if u is not None:
+                if not bd:
+                    bd = _usage_breakdown_dict(u)
+                if blanks <= 0:
+                    blanks = int(u.pieces_used or 0)
             lines.append(
                 {
                     "kit_id": kid,
                     "use_entire": bool(fs.use_entire_kit),
-                    "blanks_used": int(fs.blanks_used or 0),
+                    "blanks_used": blanks,
                     "breakdown": bd,
                 }
             )
         if not lines:
             lines = _stock_lines_from_usages(db, usages)
+        if force_piece_on_edit:
+            _force_piece_lines_for_edit(lines, usages)
         if lines:
             _set(fp, f"{p}stock_kit_lines_json", json.dumps(lines, ensure_ascii=False))
             first = lines[0]
@@ -125,6 +168,8 @@ def _apply_kit_to_line_fp(
             _set(fp, f"{p}stock_blanks_used", first.get("blanks_used", 0))
             if first.get("use_entire"):
                 fp[f"{p}stock_use_entire"] = "on"
+            else:
+                fp.pop(f"{p}stock_use_entire", None)
     elif kit.kind == "OWN" and kit.own:
         own = kit.own
         _set(fp, f"{p}own_origin", own.origin)
@@ -242,6 +287,8 @@ def _apply_service_line_to_fp(
     vs: VisitService,
     idx: int,
     fp: dict[str, str],
+    *,
+    force_piece_on_edit: bool = False,
 ) -> None:
     prefix = f"line_{idx}_" if idx > 0 else ""
     p = prefix
@@ -310,7 +357,9 @@ def _apply_service_line_to_fp(
         payload = VisitServiceDetailsPayload()
 
     usages = _kit_usages_for_service(db, visit, vs)
-    _apply_kit_to_line_fp(fp, prefix, payload, usages, db)
+    _apply_kit_to_line_fp(
+        fp, prefix, payload, usages, db, force_piece_on_edit=force_piece_on_edit
+    )
     if fp.get(f"{p}own_corr_use_custom_amount") and vs.client_payment_kind:
         _set(fp, f"{p}own_corr_client_payment_kind", vs.client_payment_kind.value)
     _apply_questionnaire_to_fp(fp, prefix if idx > 0 else "", payload)
@@ -333,9 +382,13 @@ def _apply_service_line_to_fp(
 def visit_to_form_prefill(
     db: Session,
     visit: Visit,
+    *,
+    for_edit: bool = False,
 ) -> tuple[dict[str, str], list[int], dict[int, str], list[dict[str, Any]]]:
     """
     Визит → form_prefill, visit_master_on_ids, visit_master_pct_str, extra_lines для JS.
+
+    for_edit: на форме редактирования «весь комплект» переводится в поштучно с точным breakdown.
     """
     fp: dict[str, str] = {}
     active = sorted(
@@ -381,7 +434,7 @@ def visit_to_form_prefill(
 
     extra_lines: list[dict[str, Any]] = []
     for i, vs in enumerate(active):
-        _apply_service_line_to_fp(db, visit, vs, i, fp)
+        _apply_service_line_to_fp(db, visit, vs, i, fp, force_piece_on_edit=for_edit)
         if i >= 1:
             line_fp: dict[str, str] = {}
             prefix = f"line_{i}_"

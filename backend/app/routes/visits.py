@@ -332,7 +332,7 @@ def admin_visit_edit_get(
             edit_visit_id=visit_id,
             cancel_url=f"/visits/{visit_id}",
         )
-    fp, vm_on_ids, vm_pct_str, _extra = visit_to_form_prefill(db, visit)
+    fp, vm_on_ids, vm_pct_str, _extra = visit_to_form_prefill(db, visit, for_edit=True)
     vm_on_ids, vm_pct_str = _visit_master_state_from_prefill(fp)
     selected_client = visit.client
     photos = [p for p in (visit.photo_1, visit.photo_2, visit.photo_3) if p]

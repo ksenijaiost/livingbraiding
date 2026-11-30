@@ -1040,8 +1040,15 @@ def _kit_usages_summary(visit: Visit) -> str:
     return json.dumps(payload, ensure_ascii=False, sort_keys=True)
 
 
-def _visit_audit_snapshot(visit: Visit) -> dict[str, Any]:
+def _visit_audit_snapshot(visit: Visit, db: Session | None = None) -> dict[str, Any]:
     """Снимок полей визита для аудита редактирования (все существенные изменения)."""
+    from app.visit_kit_own_usage import format_kit_usages_audit
+
+    kit_usages_human = ""
+    if db is not None:
+        kit_usages_human = format_kit_usages_audit(db, visit)
+    else:
+        kit_usages_human = _kit_usages_summary(visit)
     return {
         "client_id": visit.client_id,
         "client_type": visit.client_type,
@@ -1069,6 +1076,7 @@ def _visit_audit_snapshot(visit: Visit) -> dict[str, Any]:
         "services_summary": _active_services_summary(visit),
         "visit_masters_summary": _visit_masters_summary(visit),
         "kit_usages_summary": _kit_usages_summary(visit),
+        "kit_usages": kit_usages_human,
     }
 
 
@@ -1709,10 +1717,12 @@ def _cancel_visit_service_line(
     vs: VisitService,
     *,
     editor_user_id: int,
+    revert_stock: bool = True,
 ) -> None:
-    ok, err = visit_service_revert_stock(db, vs.id)
-    if not ok:
-        raise ValueError(err or "Не удалось откатить склад по услуге.")
+    if revert_stock:
+        ok, err = visit_service_revert_stock(db, vs.id)
+        if not ok:
+            raise ValueError(err or "Не удалось откатить склад по услуге.")
     storno_source_accruals(
         db,
         PayrollFundSourceKind.VISIT_SERVICE,
@@ -1756,7 +1766,7 @@ def update_visit_with_services(
     if visit.is_cancelled:
         raise ValueError("Визит отменён — редактирование невозможно.")
 
-    before = _visit_audit_snapshot(visit)
+    before = _visit_audit_snapshot(visit, db)
 
     visit_master_rows, line_master_rows = _validate_lines_masters(db, inp)
     client = _resolve_client(db, inp.header, created_by_label=None)
@@ -1793,13 +1803,23 @@ def update_visit_with_services(
         db.flush()
 
     kept_ids: set[int] = set()
+    for line in inp.lines:
+        if line.visit_service_id and line.visit_service_id in active_before:
+            kept_ids.add(int(line.visit_service_id))
+
+    # Сначала откат склада по всем услугам визита (kept + удаляемые), потом списание —
+    # иначе один комплект в двух услугах не видит кредит соседней строки.
+    # force_full: приход после визита не должен блокировать возврат своего списания.
+    for vs_id in list(active_before.keys()):
+        ok, err = visit_service_revert_stock(db, vs_id, force_full=True)
+        if not ok:
+            raise ValueError(err or "Не удалось откатить склад.")
+    db.flush()
+
     for idx, line in enumerate(inp.lines):
         if line.visit_service_id and line.visit_service_id in active_before:
             vs = active_before[line.visit_service_id]
             kept_ids.add(vs.id)
-            ok, err = visit_service_revert_stock(db, vs.id)
-            if not ok:
-                raise ValueError(err or "Не удалось откатить склад.")
             for vsm in db.scalars(
                 select(VisitServiceMaster).where(VisitServiceMaster.visit_service_id == vs.id)
             ).all():
@@ -1864,9 +1884,13 @@ def update_visit_with_services(
 
     for vs_id, vs in active_before.items():
         if vs_id not in kept_ids:
-            _cancel_visit_service_line(db, visit, vs, editor_user_id=editor_user_id)
+            _cancel_visit_service_line(
+                db, visit, vs, editor_user_id=editor_user_id, revert_stock=False
+            )
 
     db.flush()
+    # populate_existing: после delete+insert VisitKitUsage SQLite может переиспользовать id,
+    # иначе identity map отдаёт устаревшие pieces/breakdown в аудит.
     visit = db.scalar(
         select(Visit)
         .options(
@@ -1875,6 +1899,7 @@ def update_visit_with_services(
             selectinload(Visit.kit_usages),
         )
         .where(Visit.id == visit.id)
+        .execution_options(populate_existing=True)
     )
     assert visit is not None
     recalc_visit_totals(visit)
@@ -1883,7 +1908,7 @@ def update_visit_with_services(
     persist_visit_addon_sales(visit, inp.addon_sales or _empty_addon_sales())
     _apply_visit_hourly_help(db, visit, inp)
 
-    after = _visit_audit_snapshot(visit)
+    after = _visit_audit_snapshot(visit, db)
     write_audit_rows(
         db,
         log_model=VisitAuditLog,

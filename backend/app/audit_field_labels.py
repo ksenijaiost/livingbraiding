@@ -174,6 +174,7 @@ AUDIT_FIELD_LABELS: dict[str, str] = {
     "services_summary": "Услуги (JSON)",
     "visit_masters_summary": "Мастера (JSON)",
     "kit_usages_summary": "Комплекты (JSON)",
+    "kit_usages": "Комплекты",
     "hourly_help_json": "Почасовая помощь (JSON)",
     "hourly_help_total": "Почасовая помощь (сумма)",
     "addons_total": "Допродажи (сумма)",
