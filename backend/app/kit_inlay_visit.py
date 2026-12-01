@@ -1032,8 +1032,21 @@ def coerce_kit_kind(
     return kind
 
 
+def _stock_line_input_has_positive_writeoff(line: StockKitLineInput) -> bool:
+    if line.use_entire:
+        return True
+    if int(line.blanks_used or 0) > 0:
+        return True
+    ub = line.usage_by_key or {}
+    return any(int(v or 0) > 0 for v in ub.values())
+
+
 def _build_kit_block_from_input(
-    inp: KitInlayFormInput, db: Session, *, ensure_available: bool = True
+    inp: KitInlayFormInput,
+    db: Session,
+    *,
+    ensure_available: bool = True,
+    allow_zero_writeoff: bool = False,
 ) -> KitBlock:
     kind = coerce_kit_kind(
         inp.kit_kind,
@@ -1047,6 +1060,8 @@ def _build_kit_block_from_input(
             raise ValueError("Выберите комплект из наличия")
         from_stocks: list[KitFromStock] = []
         for line in lines:
+            # Edit: явный 0 — комплект остаётся в details, склад не трогаем (уже откатили).
+            skip_qty = allow_zero_writeoff and not _stock_line_input_has_positive_writeoff(line)
             kit_row = _validate_stock_selection(
                 db,
                 kit_id=line.kit_id,
@@ -1054,7 +1069,7 @@ def _build_kit_block_from_input(
                 blanks_used=line.blanks_used,
                 client_id=inp.existing_client_id,
                 usage_by_key=line.usage_by_key,
-                ensure_available=ensure_available,
+                ensure_available=False if skip_qty else ensure_available,
             )
             from_stocks.append(
                 KitFromStock(

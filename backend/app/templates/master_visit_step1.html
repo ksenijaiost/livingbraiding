@@ -409,7 +409,8 @@
               {% endif %}
             </div>
             <input type="hidden" class="vsk-kit-id" value="{% if line.kit_id %}{{ line.kit_id }}{% endif %}" />
-            <input type="hidden" class="vsk-breakdown" value="{{ line.breakdown|tojson|e if line.breakdown else '' }}" />
+            {# single-quoted attr: |tojson keeps "; double-quoted value="{...}" breaks .value / JSON.parse #}
+            <input type="hidden" class="vsk-breakdown" value='{{ line.breakdown|tojson if line.breakdown else "" }}' />
             <label>Комплект *</label>
             <div class="row" style="align-items: flex-end;">
               <div style="flex:1;">
@@ -1460,12 +1461,22 @@
     const stockKitPreviewInitial = {{ stock_kit_preview | tojson }};
     const extraStockKitPreviewInitial = {{ extra_stock_kit_preview | tojson }};
     const lineStockKitPreviews = {{ (line_stock_kit_previews or {}) | tojson }};
+    const stockLinesInitialData = {{ stock_lines_initial | tojson }};
+    window.__lbVisitEditMode = {{ 'true' if is_edit else 'false' }};
 
     let selectedExtraStockKit = extraStockKitPreviewInitial;
     function initVisitStockRowsFromPreview() {
       const rows = document.querySelectorAll('#stock_kit_rows_wrap .visit-stock-kit-row');
       const prev = stockKitLinesPreviewInitial || [];
+      const linesData = stockLinesInitialData || [];
       rows.forEach(function (row, i) {
+        const lineData = linesData[i];
+        if (lineData && lineData.breakdown) {
+          const bdHid = row.querySelector('.vsk-breakdown, .lb-kit-breakdown-hidden');
+          if (bdHid) {
+            try { bdHid.value = JSON.stringify(lineData.breakdown); } catch (e) { /* ignore */ }
+          }
+        }
         const k = prev[i];
         if (k && typeof k === 'object' && k.id) {
           selectStockKitForRow(row, k);

@@ -18,7 +18,7 @@ from app.kit_blank_stock_core import (
 )
 
 
-def _distribute_pieces_like_revert(db: Session, kit: Kit, pieces: int) -> dict[str, int]:
+def distribute_pieces_like_revert(db: Session, kit: Kit, pieces: int) -> dict[str, int]:
     """Как return_stock_to_kit / откат: разложить pieces по ключам, если breakdown пуст."""
     pieces = int(pieces or 0)
     if pieces <= 0:
@@ -32,6 +32,26 @@ def _distribute_pieces_like_revert(db: Session, kit: Kit, pieces: int) -> dict[s
     if sum(weights.values()) <= 0:
         weights = {k: 1 for k in keys}
     return distribute_integer_by_weights(weights, pieces)
+
+
+def _distribute_pieces_like_revert(db: Session, kit: Kit, pieces: int) -> dict[str, int]:
+    """Совместимость со старым именем."""
+    return distribute_pieces_like_revert(db, kit, pieces)
+
+
+def breakdown_for_usage(db: Session, u: VisitKitUsage) -> dict[str, int] | None:
+    """breakdown из VisitKitUsage или синтез по pieces (как кредит/откат)."""
+    bd = parse_usage_breakdown_json(getattr(u, "usage_breakdown_json", None))
+    if bd:
+        return {str(k): int(v) for k, v in bd.items() if int(v or 0) > 0} or None
+    pieces = int(u.pieces_used or 0)
+    if pieces <= 0:
+        return None
+    kit = db.get(Kit, int(u.kit_id))
+    if not kit or not kit_inventory_is_keyed(db, int(kit.id)):
+        return None
+    syn = distribute_pieces_like_revert(db, kit, pieces)
+    return syn or None
 
 
 def visit_own_kit_usage_map(db: Session, visit_id: int) -> dict[int, dict[str, Any]]:

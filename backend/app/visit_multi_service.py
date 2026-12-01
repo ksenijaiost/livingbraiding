@@ -342,6 +342,15 @@ def _line_kit_inlay_adapter(line: VisitServiceLineInput, header: VisitHeaderInpu
     )
 
 
+def _stock_line_has_positive_writeoff(sk: StockKitLineInput) -> bool:
+    if sk.use_entire:
+        return True
+    if int(sk.blanks_used or 0) > 0:
+        return True
+    ub = sk.usage_by_key or {}
+    return any(int(v or 0) > 0 for v in ub.values())
+
+
 def compute_visit_service_line(
     db: Session,
     line: VisitServiceLineInput,
@@ -349,6 +358,7 @@ def compute_visit_service_line(
     *,
     default_mix_bonus_master_id: int | None = None,
     apply_kit_stock: bool = True,
+    allow_zero_kit_writeoff: bool = False,
 ) -> VisitServiceLineComputed:
     if line.service_id <= 0:
         raise ValueError("Выберите услугу")
@@ -381,12 +391,15 @@ def compute_visit_service_line(
 
     if need_kit:
         kinp = _line_kit_inlay_adapter(line, header)
-        _build_kit_block_from_input(kinp, db)
+        _build_kit_block_from_input(kinp, db, allow_zero_writeoff=allow_zero_kit_writeoff)
         kind = line.kit_kind.upper()
         exclude_main_stock_cost = kind == "STOCK" and bool(line.kit_paid_separately) and bool(line.stock_kit_lines)
         stock_fn = _apply_stock_kit_usage if apply_kit_stock else estimate_stock_kit_usage
         if kind == "STOCK" and line.stock_kit_lines:
             for sk in line.stock_kit_lines:
+                # Edit: явный 0 после отката склада = ничего не списывать (вернуть всё).
+                if allow_zero_kit_writeoff and not _stock_line_has_positive_writeoff(sk):
+                    continue
                 n, cost, sf, bd = stock_fn(
                     db,
                     kit_id=sk.kit_id,
@@ -1836,6 +1849,7 @@ def update_visit_with_services(
                 line,
                 inp.header,
                 default_mix_bonus_master_id=editor_user_id,
+                allow_zero_kit_writeoff=True,
             )
             kinp = _line_kit_inlay_adapter(line, inp.header)
             payload = build_payload_from_input(kinp, db)

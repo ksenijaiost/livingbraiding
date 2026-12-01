@@ -82,8 +82,43 @@ def _usage_breakdown_dict(u: VisitKitUsage) -> dict[str, Any] | None:
         return None
 
 
-def _force_piece_lines_for_edit(lines: list[dict[str, Any]], usages: list[VisitKitUsage]) -> None:
+def _fill_missing_breakdowns(
+    db: Session,
+    lines: list[dict[str, Any]],
+    usages: list[VisitKitUsage],
+) -> None:
+    """Если breakdown пуст, а pieces_used > 0 — синтезировать как visit_own_kit_usage_map."""
+    from app.visit_kit_own_usage import breakdown_for_usage
+
+    by_kid: dict[int, list[VisitKitUsage]] = {}
+    for u in usages:
+        by_kid.setdefault(int(u.kit_id), []).append(u)
+    for line in lines:
+        bd = line.get("breakdown")
+        if isinstance(bd, dict) and any(int(v or 0) > 0 for v in bd.values()):
+            continue
+        kid = line.get("kit_id")
+        if kid is None:
+            continue
+        pool = by_kid.get(int(kid)) or []
+        u = pool.pop(0) if pool else None
+        if u is None:
+            continue
+        syn = breakdown_for_usage(db, u)
+        if syn:
+            line["breakdown"] = syn
+            if int(line.get("blanks_used") or 0) <= 0:
+                line["blanks_used"] = int(u.pieces_used or 0)
+
+
+def _force_piece_lines_for_edit(
+    db: Session,
+    lines: list[dict[str, Any]],
+    usages: list[VisitKitUsage],
+) -> None:
     """На редактировании «весь комплект» → поштучно с точным breakdown (не списать приход)."""
+    from app.visit_kit_own_usage import breakdown_for_usage
+
     by_kid: dict[int, VisitKitUsage] = {}
     for u in usages:
         by_kid[int(u.kit_id)] = u
@@ -95,7 +130,7 @@ def _force_piece_lines_for_edit(lines: list[dict[str, Any]], usages: list[VisitK
         u = by_kid.get(int(kid)) if kid is not None else None
         if u is not None:
             line["blanks_used"] = int(u.pieces_used or 0)
-            bd = _usage_breakdown_dict(u)
+            bd = breakdown_for_usage(db, u)
             if bd:
                 line["breakdown"] = bd
             elif not line.get("breakdown"):
@@ -157,7 +192,8 @@ def _apply_kit_to_line_fp(
         if not lines:
             lines = _stock_lines_from_usages(db, usages)
         if force_piece_on_edit:
-            _force_piece_lines_for_edit(lines, usages)
+            _force_piece_lines_for_edit(db, lines, usages)
+        _fill_missing_breakdowns(db, lines, usages)
         if lines:
             _set(fp, f"{p}stock_kit_lines_json", json.dumps(lines, ensure_ascii=False))
             first = lines[0]
