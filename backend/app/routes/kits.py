@@ -91,6 +91,7 @@ from app.kit_inlay_visit import (
     kit_reserve_slots_used,
     suggest_kits_for_stock,
 )
+from app.kit_access import user_can_create_kit, user_can_edit_kit
 from app.kit_deletion import KIT_DELETE_SOURCE_CARD, hard_delete_kit, kit_hard_delete_error
 from app.role_access import role_can_delete_kit
 from app.user_roles import select_users_with_any_role, user_has_any_role
@@ -405,6 +406,9 @@ def admin_kits_list(
         active = [k for k in active if int(k.pieces_available or 0) > 0]
     inactive = [k for k in kits if not k.is_active]
     is_super = current_user.role == UserRole.ADMIN_SUPER
+    editable_kit_ids = {
+        int(k.id) for k in kits if user_can_edit_kit(db, current_user, k)
+    }
     return templates.TemplateResponse(
         "admin_kits.html",
         _ctx(
@@ -419,6 +423,8 @@ def admin_kits_list(
             sort=sort_key,
             sort_dir=sort_dir,
             is_super=is_super,
+            can_create_kit=user_can_create_kit(current_user),
+            editable_kit_ids=editable_kit_ids,
             msg=msg,
             err=err,
         ),
@@ -482,7 +488,7 @@ async def admin_kit_toggle_active(
 @router.get("/new", response_class=HTMLResponse)
 def admin_kit_new_get(
     request: Request,
-    current_user: AuthUser = Depends(require_role(UserRole.ADMIN, UserRole.ADMIN_SUPER)),
+    current_user: AuthUser = _KITS_STAFF,
     db: Session = Depends(get_db),
 ):
     return templates.TemplateResponse(
@@ -508,7 +514,7 @@ def admin_kit_new_get(
 @legacy_kits_admin_router.post("/new")
 async def admin_kit_new_post(
     request: Request,
-    current_user: AuthUser = Depends(require_role(UserRole.ADMIN, UserRole.ADMIN_SUPER)),
+    current_user: AuthUser = _KITS_STAFF,
     db: Session = Depends(get_db),
 ):
     form = await request.form()
@@ -773,6 +779,7 @@ def admin_kit_detail(
             clear_modal_items_json=json.dumps(_kit_clear_modal_items(kit, display_tz), ensure_ascii=False),
             kit_can_delete=kit_delete_error is None,
             kit_delete_block_reason=kit_delete_error,
+            can_edit_kit=user_can_edit_kit(db, current_user, kit),
             msg=msg,
             err=err,
         ),
@@ -783,12 +790,14 @@ def admin_kit_detail(
 def admin_kit_edit_get(
     request: Request,
     kit_id: int,
-    current_user: AuthUser = Depends(require_role(UserRole.ADMIN, UserRole.ADMIN_SUPER)),
+    current_user: AuthUser = _KITS_STAFF,
     db: Session = Depends(get_db),
 ):
     kit = db.scalar(select(Kit).options(selectinload(Kit.author_staff_links)).where(Kit.id == kit_id))
     if not kit:
         raise HTTPException(status_code=404, detail="Комплект не найден")
+    if not user_can_edit_kit(db, current_user, kit):
+        raise HTTPException(status_code=403, detail="Можно редактировать только свой комплект")
     computed_price, computed_missing = calc_kit_stock_price_total_from_composition(db, kit)
     fp = kit_to_form_prefill(kit)
     fp["stock_remainder_mode"] = infer_stock_remainder_mode(db, kit)
@@ -894,12 +903,14 @@ async def admin_kit_discount_post(
 async def admin_kit_edit_post(
     kit_id: int,
     request: Request,
-    current_user: AuthUser = Depends(require_role(UserRole.ADMIN, UserRole.ADMIN_SUPER)),
+    current_user: AuthUser = _KITS_STAFF,
     db: Session = Depends(get_db),
 ):
     kit = db.get(Kit, kit_id)
     if not kit:
         raise HTTPException(status_code=404, detail="Комплект не найден")
+    if not user_can_edit_kit(db, current_user, kit):
+        raise HTTPException(status_code=403, detail="Можно редактировать только свой комплект")
     form = await request.form()
     try:
         before = SimpleNamespace(

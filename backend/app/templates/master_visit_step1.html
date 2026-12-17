@@ -391,7 +391,12 @@
       <label><input type="radio" name="kit_kind" value="OWN" onchange="kitKind()" {% if fp.get('kit_kind', 'STOCK') == 'OWN' %}checked{% endif %} /> Свой</label>
 
       <div id="blk-stock" class="card" style="margin-top: 10px;">
-        <strong>Из наличия</strong>
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+          <strong>Из наличия</strong>
+          {% if current_user.role.value in ("MASTER", "ADMIN", "ADMIN_SENIOR", "ADMIN_SUPER") %}
+            <a href="/kits/new" target="_blank" rel="noopener" style="font-size:13px;">Новый комплект</a>
+          {% endif %}
+        </div>
         <p class="muted" style="margin:6px 0 0;font-size:12px;">
           Можно списать заготовки из нескольких комплектов. Если на клиента есть резерв по комплекту, при списании он используется в приоритете.
           Если списано меньше резерва — остаток резерва автоматически снимется.

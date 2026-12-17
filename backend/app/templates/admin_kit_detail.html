@@ -81,7 +81,7 @@
         {% endif %}
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-        {% if is_admin_kit %}
+        {% if can_edit_kit %}
           <a href="/kits/{{ kit.id }}/edit"><button type="button">Редактировать</button></a>
         {% endif %}
         {% if role_can_toggle_kit_active(current_user.role) %}

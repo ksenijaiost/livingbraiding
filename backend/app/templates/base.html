@@ -351,6 +351,9 @@
                 <summary>Склад</summary>
                 <div class="dd">
                   <a href="/kits">Комплекты</a>
+                  {% if current_user.role.value in ("MASTER", "ADMIN", "ADMIN_SENIOR", "ADMIN_SUPER") %}
+                    <a href="/kits/new">Новый комплект</a>
+                  {% endif %}
                 </div>
               </details>
 
@@ -504,6 +507,9 @@
           <details>
             <summary><strong>Склад</strong></summary>
             <a class="md-link" href="/kits" onclick="window.lbToggleMobileNav(false)">Комплекты</a>
+            {% if current_user.role.value in ("MASTER", "ADMIN", "ADMIN_SENIOR", "ADMIN_SUPER") %}
+              <a class="md-link" href="/kits/new" onclick="window.lbToggleMobileNav(false)">Новый комплект</a>
+            {% endif %}
           </details>
 
           {% if current_user.role.value == "MASTER" %}

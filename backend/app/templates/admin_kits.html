@@ -2,10 +2,11 @@
 {% block help_page_id %}kits_list{% endblock %}
 {% block content %}
   {% set is_admin_kit = role_is_admin_staff(current_user.role) %}
+  {% set can_create = can_create_kit if can_create_kit is defined else is_admin_kit %}
   <div class="card">
     <div class="lb-flex-between-center">
       <h2 class="lb-mt-0">Комплекты</h2>
-      {% if is_admin_kit %}
+      {% if can_create %}
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <a href="/kits/new"><button type="button">Новый комплект</button></a>
           {% if current_user.role.value == 'ADMIN_SUPER' %}
@@ -219,7 +220,7 @@
                   <form method="post" action="/kits/{{ k.id }}/delete" style="display:inline;margin:0;" onsubmit="return confirm('Точно удалить?');">
                     <button type="submit" class="secondary" style="color:#b91c1c;border-color:#fecaca;">Удалить</button>
                   </form>
-                {% elif is_admin_kit %}
+                {% elif k.id in (editable_kit_ids or []) %}
                   <a href="/kits/{{ k.id }}/edit"><button type="button" class="secondary">Изменить</button></a>
                 {% endif %}
               </td>
