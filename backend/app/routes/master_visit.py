@@ -48,6 +48,10 @@ from app.amortization_levels import (
     amortization_rubles_map,
     choices_for_template,
 )
+from app.visit_calc_modes import (
+    choices_for_template as visit_calc_mode_choices_for_template,
+    visit_calc_mode_choices,
+)
 from app.kit_inlay_visit import (
     collect_questionnaire_prefill_from_form,
     get_salon_cut_pct,
@@ -403,6 +407,15 @@ def _master_visit_step1_template_response(
     for ch in amort_choices:
         amort_rubles.setdefault(ch.code, float(ch.amount))
     amort_default = amort_choices[0].code if amort_choices else "MIN"
+    calc_current = (form_prefill.get("calc_mode_code") or "").strip() or None
+    calc_salon_raw = (form_prefill.get("salon_cut_pct_at_time") or "").strip()
+    try:
+        calc_current_salon = float(calc_salon_raw) if calc_salon_raw else None
+    except ValueError:
+        calc_current_salon = None
+    calc_choices = visit_calc_mode_choices(
+        db, calc_current, current_salon_pct=calc_current_salon
+    )
     return templates.TemplateResponse(
         "master_visit_step1.html",
         _ctx(
@@ -430,6 +443,10 @@ def _master_visit_step1_template_response(
             amortization_rubles=amort_rubles,
             amortization_rubles_json=json.dumps(amort_rubles, ensure_ascii=False),
             amortization_default_code=amort_default,
+            visit_calc_modes=visit_calc_mode_choices_for_template(calc_choices),
+            visit_calc_modes_json=json.dumps(
+                visit_calc_mode_choices_for_template(calc_choices), ensure_ascii=False
+            ),
             correction_catalog_json=json.dumps(
                 _zakaz_subcategory_services_map(db, "Коррекция комплекта"),
                 ensure_ascii=False,

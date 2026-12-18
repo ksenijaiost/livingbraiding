@@ -74,7 +74,11 @@ def form_dict_from_json(raw: str | None) -> dict[str, str]:
         return {}
     if not isinstance(data, dict):
         return {}
-    return {str(k): str(v) for k, v in data.items() if v is not None}
+    out = {str(k): str(v) for k, v in data.items() if v is not None}
+    from app.visit_calc_modes import migrate_form_prefill_calc_mode
+
+    migrate_form_prefill_calc_mode(out)
+    return out
 
 
 def preview_dict_from_json(raw: str | None) -> dict[str, Any]:

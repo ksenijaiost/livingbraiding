@@ -822,7 +822,15 @@ def parse_kit_inlay_form(
         own_extra_stock_kit_lines[0].kit_id if own_extra_stock_kit_lines else g_int("own_extra_stock_kit_id", 0)
     )
 
-    ct = VisitClientType.SELF if g_bool("client_is_self") else VisitClientType.RETURNING
+    calc_mode_raw = g("calc_mode_code", "").strip()
+    if not calc_mode_raw and g_bool("client_is_self"):
+        calc_mode_raw = "SELF"
+    calc_mode_code = calc_mode_raw or None
+    if calc_mode_code and calc_mode_code.upper() in ("NONE", "NO", "0", "NORMAL", "DEFAULT"):
+        calc_mode_code = None
+    from app.visit_calc_modes import client_type_for_calc_mode
+
+    ct = client_type_for_calc_mode(calc_mode_code)
     disc_pct = _parse_visit_client_discount_percent(g)
 
     pd_raw = g("performed_date", "")
@@ -863,6 +871,7 @@ def parse_kit_inlay_form(
         draft_instagram=g("draft_instagram"),
         draft_other_contact=g("draft_other_contact"),
         client_type=ct,
+        calc_mode_code=calc_mode_code,
         client_discount_percent=disc_pct,
         performed_date=performed_date,
         duration_minutes=g_int("duration_h", 0) * 60 + g_int("duration_m", 0),
@@ -990,6 +999,7 @@ class KitInlayFormInput:
     own_corr_client_payment_kind: ClientPaymentKind = ClientPaymentKind.CASH
     own_corr_master_id: int | None = None
     client_payment_kind: ClientPaymentKind = ClientPaymentKind.CASH
+    calc_mode_code: str | None = None
 
 
 def _answers_labels_display_from_specs(
@@ -1272,7 +1282,12 @@ def validate_master_visit_step1(db: Session, inp: KitInlayFormInput) -> None:
         if inp.mix_complexity is None:
             raise ValueError("Укажите сложность смешки")
 
-    if inp.client_type != VisitClientType.SELF and inp.amount_from_client <= 0:
+    from app.visit_calc_modes import mode_allows_zero_amount
+
+    calc_mode = inp.calc_mode_code
+    if not calc_mode and inp.client_type == VisitClientType.SELF:
+        calc_mode = "SELF"
+    if not mode_allows_zero_amount(db, calc_mode) and inp.amount_from_client <= 0:
         has_stock_kit = (
             (inp.kit_kind or "").upper() == "STOCK"
             and bool(inp.stock_kit_lines)

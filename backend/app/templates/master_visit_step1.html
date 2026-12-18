@@ -125,9 +125,22 @@
       </div>
 
       <div style="margin-top: 14px;">
-        <label><input type="checkbox" name="client_is_self" {% if fp.get('client_is_self') == 'on' %}checked{% endif %} />
-          Свой клиент</label>
-        <p class="muted" style="font-size: 12px; margin: 6px 0 10px;">Если не отмечено — обычный платный визит (не «свой»).</p>
+        <div style="font-weight: 600; margin-bottom: 8px;">Режим расчёта</div>
+        {% set calc_fp = fp.get('calc_mode_code', '') %}
+        <label style="display: block; margin-bottom: 6px;">
+          <input type="radio" name="calc_mode_code" value="" {% if not calc_fp %}checked{% endif %} />
+          Обычный визит
+        </label>
+        {% for mode in visit_calc_modes %}
+          <label style="display: block; margin-bottom: {% if loop.last %}0{% else %}6px{% endif %};">
+            <input type="radio" name="calc_mode_code" value="{{ mode.code }}"
+                   {% if calc_fp == mode.code %}checked{% endif %}
+                   data-allow-zero="{{ '1' if mode.allow_zero_amount else '0' }}"
+                   data-salon-pct="{{ mode.salon_pct }}" />
+            {{ mode.name }}{% if mode.description %}<span class="muted"> — {{ mode.description }}</span>{% endif %}
+          </label>
+        {% endfor %}
+        <p class="muted" style="font-size: 12px; margin: 6px 0 10px;">Обычный визит — процент салона как у мастера. Специальный режим задаёт свои правила расчёта.</p>
       </div>
 
       <h3>Работа</h3>
@@ -292,7 +305,7 @@
             </div>
           </div>
         </div>
-        <p class="muted" style="font-size: 12px; margin: 8px 0 0;">Подсказка учитывает уровень мастера и скидку. Для визита «свой клиент» сумму можно оставить 0.</p>
+        <p class="muted" style="font-size: 12px; margin: 8px 0 0;">Подсказка учитывает уровень мастера и скидку. В режиме с «Можно 0 ₽» сумму можно оставить пустой.</p>
 
         <div style="margin-top: 14px;">
           <div style="font-weight: 600; margin-bottom: 8px;">Амортизация *</div>
@@ -866,12 +879,41 @@
         bonusBlk.style.display = mixSel && mixSel.value === 'SELF_MIXED' ? 'block' : 'none';
       }
     }
+    function selectedCalcModeRadio() {
+      return document.querySelector('input[name="calc_mode_code"]:checked');
+    }
+    function visitAllowsZeroAmount() {
+      const r = selectedCalcModeRadio();
+      if (!r || !r.value) return false;
+      if (r.getAttribute('data-allow-zero') === '1') return true;
+      const modes = (typeof visitCalcModes !== 'undefined' && visitCalcModes) ? visitCalcModes : [];
+      for (let i = 0; i < modes.length; i++) {
+        if (String(modes[i].code) === String(r.value)) return !!modes[i].allow_zero_amount;
+      }
+      return String(r.value) === 'SELF';
+    }
+    function selectedCalcSalonPct() {
+      const r = selectedCalcModeRadio();
+      if (!r || !r.value) return parseFloat(salonCutPct) || 0;
+      const raw = r.getAttribute('data-salon-pct');
+      if (raw != null && raw !== '') {
+        const v = parseFloat(raw);
+        if (!isNaN(v)) return v;
+      }
+      const modes = (typeof visitCalcModes !== 'undefined' && visitCalcModes) ? visitCalcModes : [];
+      for (let i = 0; i < modes.length; i++) {
+        if (String(modes[i].code) === String(r.value)) {
+          const v = parseFloat(modes[i].salon_pct);
+          return isNaN(v) ? 0 : v;
+        }
+      }
+      return 0;
+    }
     function syncAmountRequired() {
-      const self = document.querySelector('input[name="client_is_self"]');
       const amt = document.getElementById('amount_from_client');
-      if (!amt || !self) return;
+      if (!amt) return;
       const useCustom = isLineCustomCorrectionAmount(0);
-      if (self.checked || useCustom) amt.removeAttribute('required');
+      if (visitAllowsZeroAmount() || useCustom) amt.removeAttribute('required');
       else amt.setAttribute('required', 'required');
     }
     let suggestTimer = null;
@@ -1229,8 +1271,9 @@
     const _ug = document.getElementById('kudri_grams');
     if (_kg) _kg.addEventListener('input', function(){ updateMixBlockUI(); syncVisitPreview(); });
     if (_ug) _ug.addEventListener('input', function(){ updateMixBlockUI(); syncVisitPreview(); });
-    const _cis = document.querySelector('input[name="client_is_self"]');
-    if (_cis) _cis.addEventListener('change', syncAmountRequired);
+    document.querySelectorAll('input[name="calc_mode_code"]').forEach(function (el) {
+      el.addEventListener('change', function () { syncAmountRequired(); syncVisitPreview(); });
+    });
     document.addEventListener('lbCorrCustomAmountChanged', function () { syncAmountRequired(); syncVisitPreview(); });
     const _qty = document.getElementById('fixed_price_qty');
     if (_qty) {
@@ -1347,8 +1390,7 @@
           return;
         }
       }
-      const selfCb = document.querySelector('input[name="client_is_self"]');
-      if (selfCb && !selfCb.checked) {
+      if (!visitAllowsZeroAmount()) {
         const missing = visitLineIndicesForPreview().filter(function (idx) {
           const meta = visitLineServiceMeta(idx);
           const kit = lineKitCostParts(idx, meta);
@@ -1456,6 +1498,7 @@
     const forceVisitMultiMasters = {{ (force_visit_multi_masters if force_visit_multi_masters is defined else false) | tojson }};
     const currentUserId = {{ current_user.id|int }};
     const salonCutPct = {{ salon_cut_pct|float }};
+    const visitCalcModes = {{ (visit_calc_modes_json or '[]') | safe }};
     const materialPricePerGram = {{ (material_price_per_gram_json or '{}') | safe }};
     const mixComplexityRatesPerGram = {{ (mix_complexity_rates_json or '{}') | safe }};
     const amortizationRublesByLevel = {{ (amortization_rubles_json or '{}') | safe }};
@@ -1818,7 +1861,7 @@
         typed = Math.max(0, parseFloat(String(el && el.value || '0')) || 0);
       }
       const svc = lineFixedPriceService(idx);
-      if (svc && typed <= 0 && !visitClientIsSelf()) {
+      if (svc && typed <= 0 && !visitAllowsZeroAmount()) {
         const p = parseFloat(svc.client_price);
         if (!isNaN(p)) return Math.max(0, p * lineFixedPriceQty(idx));
       }
@@ -1826,8 +1869,7 @@
     }
 
     function visitClientIsSelf() {
-      const cb = document.querySelector('input[name="client_is_self"]');
-      return !!(cb && cb.checked);
+      return visitAllowsZeroAmount();
     }
 
     function lineFixedPriceQty(idx) {
@@ -2236,7 +2278,7 @@
       }
 
       const scope = (document.querySelector('input[name="masters_scope"]:checked') || {}).value || 'VISIT';
-      const salonRate = parseFloat(salonCutPct) || 0;
+      const salonRate = selectedCalcSalonPct();
       const totalsByMaster = {};
 
       function addMasterPay(mid, base, bonus) {

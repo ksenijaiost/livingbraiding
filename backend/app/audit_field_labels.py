@@ -162,6 +162,7 @@ AUDIT_FIELD_LABELS: dict[str, str] = {
     "sale_rubber_type": "Тип хвоста/резинки",
     # визит
     "client_type": "Тип клиента",
+    "calc_mode_code": "Режим расчёта",
     "performed_date": "Дата выполнения",
     "duration_minutes": "Длительность (мин)",
     "masters_scope": "Назначение мастеров",

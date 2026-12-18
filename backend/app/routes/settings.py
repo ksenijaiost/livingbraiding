@@ -34,6 +34,14 @@ from app.amortization_levels import (
     parse_settings_name,
     save_amortization_level,
 )
+from app.visit_calc_modes import (
+    delete_visit_calc_mode,
+    list_visit_calc_modes,
+    parse_settings_description as parse_visit_calc_mode_description,
+    parse_settings_name as parse_visit_calc_mode_name,
+    parse_settings_salon_pct_percent,
+    save_visit_calc_mode,
+)
 from app.sale_percent_options import (
     apply_sale_percent_delete,
     apply_sale_percent_save,
@@ -95,6 +103,12 @@ def _amortization_settings_ctx(db: Session) -> dict[str, Any]:
     }
 
 
+def _visit_calc_modes_settings_ctx(db: Session) -> dict[str, Any]:
+    return {
+        "visit_calc_modes": list_visit_calc_modes(db),
+    }
+
+
 @router.get("/admin/settings", response_class=HTMLResponse)
 def admin_settings_page(
     request: Request,
@@ -103,6 +117,8 @@ def admin_settings_page(
     sale_percents_err: str | None = None,
     amortization_saved: int | None = None,
     amortization_err: str | None = None,
+    visit_calc_modes_saved: int | None = None,
+    visit_calc_modes_err: str | None = None,
     current_user=Depends(require_role(UserRole.ADMIN_SUPER)),
     db: Session = Depends(get_db),
 ):
@@ -187,6 +203,8 @@ def admin_settings_page(
                 or (sale_percents_err or "").strip()
                 or amortization_saved
                 or (amortization_err or "").strip()
+                or visit_calc_modes_saved
+                or (visit_calc_modes_err or "").strip()
             ),
             work_rates_saved=False,
             work_rates_error=None,
@@ -196,7 +214,10 @@ def admin_settings_page(
             sale_percents_error=(sale_percents_err or "").strip() or None,
             amortization_saved=bool(amortization_saved),
             amortization_error=(amortization_err or "").strip() or None,
+            visit_calc_modes_saved=bool(visit_calc_modes_saved),
+            visit_calc_modes_error=(visit_calc_modes_err or "").strip() or None,
             **_amortization_settings_ctx(db),
+            **_visit_calc_modes_settings_ctx(db),
         ),
     )
 
@@ -639,4 +660,39 @@ async def admin_settings_amortization_save(
         )
     db.commit()
     return RedirectResponse(url="/admin/settings?amortization_saved=1", status_code=303)
+
+
+@router.post("/admin/settings/visit-calc-modes")
+async def admin_settings_visit_calc_modes_save(
+    request: Request,
+    current_user: AuthUser = Depends(require_role(UserRole.ADMIN_SUPER)),
+    db: Session = Depends(get_db),
+):
+    form = await request.form()
+    action = str(form.get("action") or "save").strip().lower()
+    try:
+        if action == "delete":
+            raw_id = str(form.get("id") or "").strip()
+            if not raw_id.isdigit():
+                raise ValueError("Режим не найден.")
+            delete_visit_calc_mode(db, mode_id=int(raw_id), user_id=int(current_user.id))
+        else:
+            raw_id = str(form.get("id") or "").strip()
+            mode_id = int(raw_id) if raw_id.isdigit() else None
+            save_visit_calc_mode(
+                db,
+                mode_id=mode_id,
+                name=parse_visit_calc_mode_name(form.get("name")),
+                salon_pct=parse_settings_salon_pct_percent(form.get("salon_pct")),
+                description=parse_visit_calc_mode_description(form.get("description")),
+                allow_zero_amount=parse_bool(form.get("allow_zero_amount")),
+                user_id=int(current_user.id),
+            )
+    except ValueError as exc:
+        return RedirectResponse(
+            url="/admin/settings?visit_calc_modes_err=" + quote(str(exc)),
+            status_code=303,
+        )
+    db.commit()
+    return RedirectResponse(url="/admin/settings?visit_calc_modes_saved=1", status_code=303)
 

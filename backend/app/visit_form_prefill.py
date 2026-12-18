@@ -434,8 +434,12 @@ def visit_to_form_prefill(
 
     _set(fp, "existing_client_id", visit.client_id)
     fp["client_mode"] = "existing"
-    if visit.client_type == VisitClientType.SELF:
-        fp["client_is_self"] = "on"
+    if visit.calc_mode_code:
+        _set(fp, "calc_mode_code", visit.calc_mode_code)
+    elif visit.client_type == VisitClientType.SELF:
+        _set(fp, "calc_mode_code", "SELF")
+    if visit.salon_cut_pct_at_time is not None:
+        _set(fp, "salon_cut_pct_at_time", visit.salon_cut_pct_at_time)
     if visit.performed_date:
         _set(fp, "performed_date", visit.performed_date.date().isoformat())
     dm = int(visit.duration_minutes or 0)

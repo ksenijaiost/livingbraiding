@@ -1689,6 +1689,25 @@ class AmortizationLevelOption(Base):
     updated_by_user: Mapped["User | None"] = relationship(foreign_keys=[updated_by_user_id])
 
 
+class VisitCalcMode(Base):
+    """Режимы расчёта визита (доля салона, разрешение суммы 0)."""
+
+    __tablename__ = "visit_calc_modes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    salon_pct: Mapped[float] = mapped_column(Float, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    allow_zero_amount: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+    updated_by_user: Mapped["User | None"] = relationship(foreign_keys=[updated_by_user_id])
+
+
 class PayrollPeriod(Base):
     """Периоды начисления/закрытия (каркас; проводки будут позже)."""
 
@@ -1846,6 +1865,8 @@ class Visit(Base):
     kit_paid_separately: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     client_id: Mapped[int] = mapped_column(ForeignKey("clients.id"), nullable=False)
     client_type: Mapped[VisitClientType] = mapped_column(Enum(VisitClientType), nullable=False)
+    # Код режима из visit_calc_modes (без FK); None = обычный визит.
+    calc_mode_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     price_type: Mapped[VisitPriceType] = mapped_column(Enum(VisitPriceType), nullable=False)
     # snapshot from client card at time of visit
     client_age_group: Mapped[ClientAgeGroup | None] = mapped_column(
@@ -2173,6 +2194,23 @@ class AmortizationLevelAuditLog(Base):
     new_value: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     amortization_level: Mapped["AmortizationLevelOption | None"] = relationship()
+    changed_by_user: Mapped["User | None"] = relationship(foreign_keys=[changed_by_user_id])
+
+
+class VisitCalcModeAuditLog(Base):
+    __tablename__ = "visit_calc_mode_audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    visit_calc_mode_id: Mapped[int | None] = mapped_column(
+        ForeignKey("visit_calc_modes.id", ondelete="SET NULL"), nullable=True
+    )
+    changed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    changed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    field_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    old_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    new_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    visit_calc_mode: Mapped["VisitCalcMode | None"] = relationship()
     changed_by_user: Mapped["User | None"] = relationship(foreign_keys=[changed_by_user_id])
 
 

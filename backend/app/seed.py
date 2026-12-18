@@ -133,8 +133,10 @@ def ensure_prod_seed_data(db: Session) -> None:
     Does NOT create demo users/clients/visits/sales/etc.
     """
     from app.amortization_levels import ensure_default_amortization_levels
+    from app.visit_calc_modes import ensure_default_visit_calc_modes
 
     ensure_default_amortization_levels(db)
+    ensure_default_visit_calc_modes(db)
 
     # Settings
     salon = db.get(Setting, SALON_CUT_PCT)
