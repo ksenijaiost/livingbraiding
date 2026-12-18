@@ -39,9 +39,16 @@ from app.db.models import (
     ClientAuditLog,
     ClientNotificationRuleKind,
     ClientThermoTemplate,
+    Consultation,
+    KitReserve,
+    ProductSale,
+    ProductSaleKind,
     UserRole,
     Visit,
     VisitKitUsage,
+    WorkForInventory,
+    WorkForInventoryStaff,
+    WorkKind,
 )
 from app.client_bulk_import import (
     MAX_BULK_CLIENTS,
@@ -108,7 +115,68 @@ from app.audit import diff_fields, write_audit_rows
 from app.media_store import get_nonempty_upload, note_media_for_release, save_upload_image
 from app.operational_report import list_closed_payroll_periods, resolve_report_dates
 from app.time_utils import utcnow_naive
+from app.consultation_types import format_types_display
+from app.list_master_labels import work_list_master_labels
 from app.ui_visit_display import visit_services_catalog_line
+
+_WORK_KIND_LABELS = {
+    WorkKind.KIT: "Комплект/Заготовки",
+    WorkKind.MIX: "Смешка",
+    WorkKind.RUBBER: "Хвосты/резинки",
+    WorkKind.KIT_CORRECTION: "Коррекция комплекта",
+    WorkKind.OTHER: "Другое",
+    WorkKind.HAIR_EXT_PREP: "Подготовка к наращиванию",
+}
+_SALE_KIND_LABELS = {
+    ProductSaleKind.MATERIAL: "Материал",
+    ProductSaleKind.KIT: "Комплект",
+    ProductSaleKind.RUBBER: "Резинка",
+    ProductSaleKind.OTHER: "Другое",
+}
+
+
+def _work_kind_label(kind: WorkKind | object | None) -> str:
+    if isinstance(kind, WorkKind):
+        return _WORK_KIND_LABELS.get(kind, kind.value)
+    if kind is None:
+        return "—"
+    raw = getattr(kind, "value", kind)
+    try:
+        return _WORK_KIND_LABELS.get(WorkKind(str(raw)), str(raw))
+    except ValueError:
+        return str(raw or "—")
+
+
+def _sale_kind_label(kind: ProductSaleKind | object | None) -> str:
+    if isinstance(kind, ProductSaleKind):
+        return _SALE_KIND_LABELS.get(kind, kind.value)
+    if kind is None:
+        return "—"
+    raw = getattr(kind, "value", kind)
+    try:
+        return _SALE_KIND_LABELS.get(ProductSaleKind(str(raw)), str(raw))
+    except ValueError:
+        return str(raw or "—")
+
+
+def _sale_description_line(sale: ProductSale) -> str:
+    kind = sale.kind
+    if kind == ProductSaleKind.MATERIAL:
+        return (sale.material_description or "").strip() or "—"
+    if kind == ProductSaleKind.KIT:
+        kit = sale.kit
+        if kit is not None:
+            sku = (kit.sku or "").strip()
+            title = (kit.title or "").strip()
+            if sku and title:
+                return f"{sku} — {title}"
+            return sku or title or (sale.kit_description or "").strip() or "—"
+        return (sale.kit_description or "").strip() or "—"
+    if kind == ProductSaleKind.RUBBER:
+        return (sale.rubber_description or "").strip() or "—"
+    if kind == ProductSaleKind.OTHER:
+        return (sale.other_description or "").strip() or "—"
+    return "—"
 from app.webui import templates, ctx as _ctx
 
 
@@ -2008,6 +2076,85 @@ def admin_client_detail(
     visits = list(db.scalars(visits_stmt).all())
     visit_rows = [{"visit": v, "services_line": visit_services_catalog_line(v)} for v in visits]
 
+    works = list(
+        db.scalars(
+            select(WorkForInventory)
+            .where(WorkForInventory.client_id == client_id)
+            .options(
+                selectinload(WorkForInventory.staff_rows).selectinload(WorkForInventoryStaff.user)
+            )
+            .order_by(
+                func.coalesce(WorkForInventory.performed_date, WorkForInventory.created_at).desc(),
+                WorkForInventory.id.desc(),
+            )
+        ).all()
+    )
+    work_masters = work_list_master_labels(works)
+    work_rows = [
+        {
+            "work": w,
+            "kind_label": _work_kind_label(w.kind),
+            "masters_label": work_masters.get(int(w.id), "") or "—",
+            "date": w.performed_date or w.created_at,
+        }
+        for w in works
+    ]
+
+    sales = list(
+        db.scalars(
+            select(ProductSale)
+            .where(ProductSale.client_id == client_id)
+            .options(selectinload(ProductSale.kit))
+            .order_by(ProductSale.performed_date.desc(), ProductSale.id.desc())
+        ).all()
+    )
+    sale_rows = [
+        {
+            "sale": s,
+            "kind_label": _sale_kind_label(s.kind),
+            "description": _sale_description_line(s),
+        }
+        for s in sales
+    ]
+
+    consultations = list(
+        db.scalars(
+            select(Consultation)
+            .where(Consultation.client_id == client_id)
+            .options(
+                selectinload(Consultation.created_by_user),
+                selectinload(Consultation.service),
+            )
+            .order_by(Consultation.consultation_date.desc(), Consultation.id.desc())
+        ).all()
+    )
+    consultation_rows = [
+        {
+            "consultation": c,
+            "types_line": format_types_display(c.types_json) or "—",
+            "service_name": (c.service.name if c.service else None) or "—",
+            "conducted_by": (
+                (c.created_by_user.display_name or c.created_by_user.username)
+                if c.created_by_user
+                else "—"
+            ),
+            "comment_brief": ((c.comment or "").strip()[:120] or "—"),
+        }
+        for c in consultations
+    ]
+
+    kit_reserves = list(
+        db.scalars(
+            select(KitReserve)
+            .where(KitReserve.reserved_for_client_id == client_id)
+            .options(
+                selectinload(KitReserve.kit),
+                selectinload(KitReserve.reserved_by_user),
+            )
+            .order_by(KitReserve.reserved_at.desc(), KitReserve.id.desc())
+        ).all()
+    )
+
     kit_stmt = (
         select(VisitKitUsage)
         .join(Visit, VisitKitUsage.visit_id == Visit.id)
@@ -2071,6 +2218,10 @@ def admin_client_detail(
             client_status_hint=status_hint(client_status),
             audit_rows=audit_rows,
             visit_rows=visit_rows,
+            work_rows=work_rows,
+            sale_rows=sale_rows,
+            consultation_rows=consultation_rows,
+            kit_reserve_rows=kit_reserves,
             kit_rows=kit_rows,
             thermo_templates=thermo_tpls,
             active_bookings=active_bookings,

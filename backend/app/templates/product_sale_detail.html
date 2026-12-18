@@ -40,7 +40,7 @@
       <div class="card" style="margin-top:14px;">
         <h3 style="margin-top:0;">Реквизиты</h3>
         <p style="margin:6px 0;"><strong>Дата</strong>: {{ sale.performed_date.date().isoformat() }}</p>
-        <p style="margin:6px 0;"><strong>Клиент</strong>: {{ sale.client.name }}</p>
+        <p style="margin:6px 0;"><strong>Клиент</strong>: {% if sale.client_id %}<a href="/clients/{{ sale.client_id }}">{{ sale.client.name }}</a>{% else %}{{ sale.client.name }}{% endif %}</p>
         <p style="margin:6px 0;"><strong>Сумма с клиента</strong>: {{ sale.amount_from_client }} ₽ <span class="muted">({{ client_payment_kind_label(sale.client_payment_kind) }})</span></p>
         <p style="margin:6px 0;">
           <strong>Процент с продажи</strong>:
