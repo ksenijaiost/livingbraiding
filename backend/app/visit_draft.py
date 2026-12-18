@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.datastructures import UploadFile
 
 from app.auth import AuthUser
-from app.media_store import note_dropped_media_refs
+from app.media_store import note_dropped_media_refs, note_media_for_release
 from app.client_validation import format_created_by_label
 from app.role_access import role_is_admin_staff
 from app.db.models import (
@@ -74,7 +74,11 @@ def form_dict_from_json(raw: str | None) -> dict[str, str]:
         return {}
     if not isinstance(data, dict):
         return {}
-    return {str(k): str(v) for k, v in data.items() if v is not None}
+    out = {str(k): str(v) for k, v in data.items() if v is not None}
+    from app.visit_calc_modes import migrate_form_prefill_calc_mode
+
+    migrate_form_prefill_calc_mode(out)
+    return out
 
 
 def preview_dict_from_json(raw: str | None) -> dict[str, Any]:
@@ -189,6 +193,38 @@ def user_can_edit_draft(user: AuthUser, draft: VisitDraft, db: Session) -> bool:
     if user.role != UserRole.MASTER:
         return False
     return user_is_draft_participant(db, user.id, int(draft.id))
+
+
+def user_can_delete_draft(user: AuthUser, draft: VisitDraft, db: Session) -> bool:
+    """Удаление открытого черновика: ADMIN*/TECHSPEC или мастер-участник."""
+    if draft.finalized_visit_id is not None:
+        return False
+    if UserRole.TECHSPEC in user.roles or UserRole.ADMIN_SUPER in user.roles:
+        return True
+    if role_is_admin_staff(user.role):
+        return True
+    if user.role == UserRole.MASTER:
+        return user_is_draft_participant(db, user.id, int(draft.id))
+    return False
+
+
+def delete_open_visit_draft(db: Session, draft_id: int) -> VisitDraft:
+    """Удалить открытый черновик и отметить фото к освобождению. Финализированный — ValueError."""
+    draft = db.get(VisitDraft, int(draft_id))
+    if draft is None:
+        raise LookupError("Черновик не найден.")
+    if draft.finalized_visit_id is not None:
+        raise ValueError("Нельзя удалить финализированный черновик.")
+    note_media_for_release(
+        db,
+        draft.photo_1,
+        draft.photo_2,
+        draft.photo_3,
+        draft.form_json,
+    )
+    db.delete(draft)
+    db.flush()
+    return draft
 
 
 def draft_lock_banner_for_holder(holder: User | None) -> dict[str, str] | None:

@@ -241,7 +241,7 @@
       .error { background: #fee2e2; border: 1px solid #fecaca; color: #991b1b; padding: 10px 12px; border-radius: 8px; }
       .ok { background: #f0fdf4; border: 1px solid #86efac; color: #166534; padding: 10px 12px; border-radius: 8px; }
     </style>
-    <script src="/static/kit_stock_pick.js?v=5" defer></script>
+    <script src="/static/kit_stock_pick.js?v=6" defer></script>
     <script src="/static/app.js?v=213" defer></script>
   </head>
   <body>
@@ -351,6 +351,9 @@
                 <summary>Склад</summary>
                 <div class="dd">
                   <a href="/kits">Комплекты</a>
+                  {% if current_user.role.value in ("MASTER", "ADMIN", "ADMIN_SENIOR", "ADMIN_SUPER") %}
+                    <a href="/kits/new">Новый комплект</a>
+                  {% endif %}
                 </div>
               </details>
 
@@ -504,6 +507,9 @@
           <details>
             <summary><strong>Склад</strong></summary>
             <a class="md-link" href="/kits" onclick="window.lbToggleMobileNav(false)">Комплекты</a>
+            {% if current_user.role.value in ("MASTER", "ADMIN", "ADMIN_SENIOR", "ADMIN_SUPER") %}
+              <a class="md-link" href="/kits/new" onclick="window.lbToggleMobileNav(false)">Новый комплект</a>
+            {% endif %}
           </details>
 
           {% if current_user.role.value == "MASTER" %}

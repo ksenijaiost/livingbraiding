@@ -99,10 +99,17 @@ def _null_visit_refs(db: Session, visit_id: int) -> None:
             if not (row.error or "").strip():
                 row.error = "пропущено: визит удалён"
         row.visit_id = None
-    _null_column(
-        db.scalars(select(VisitDraft).where(VisitDraft.finalized_visit_id == vid)).all(),
-        "finalized_visit_id",
-    )
+    # Не обнулять finalized_visit_id — иначе черновик снова станет «открытым» с ❗️.
+    drafts = list(db.scalars(select(VisitDraft).where(VisitDraft.finalized_visit_id == vid)).all())
+    for draft in drafts:
+        note_media_for_release(
+            db,
+            draft.photo_1,
+            draft.photo_2,
+            draft.photo_3,
+            draft.form_json,
+        )
+        db.delete(draft)
 
 
 def _detach_client_notifications(db: Session, client_id: int) -> None:
@@ -290,6 +297,14 @@ def purge_work_hard(db: Session, work_id: int, *, actor_user_id: int | None) -> 
             kit.updated_at = utcnow_naive()
             if actor_user_id is not None:
                 kit.updated_by_user_id = actor_user_id
+    # FK work_drafts.finalized_work_id → удалить привязанные черновики до работы.
+    work_drafts = list(
+        db.scalars(select(WorkDraft).where(WorkDraft.finalized_work_id == int(w.id))).all()
+    )
+    for draft in work_drafts:
+        note_media_for_release(db, draft.form_json)
+        db.delete(draft)
+    db.flush()
     db.delete(w)
 
 

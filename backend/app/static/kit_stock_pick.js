@@ -168,7 +168,13 @@
       if (ownUsed > 0) {
         availLabel += ' <span class="muted" style="font-size:11px;">(из них ' + ownUsed + " уже списаны этим визитом)</span>";
       }
-      var takeVal = init[key] != null ? String(init[key]) : "";
+      var takeNum = null;
+      if (init[key] != null && String(init[key]).trim() !== "") {
+        takeNum = parseInt(String(init[key]), 10);
+        if (isNaN(takeNum) || takeNum < 0) takeNum = null;
+      }
+      if (takeNum == null && ownUsed > 0) takeNum = ownUsed;
+      var takeVal = takeNum != null ? String(takeNum) : "";
       var tr = document.createElement("tr");
       tr.innerHTML =
         '<td style="padding:4px 6px;">' + esc(pk.label || key) + "</td>" +
@@ -181,6 +187,8 @@
         "</td>" +
         '<td style="padding:4px 6px;"><input type="number" class="lb-kit-bd-take" data-kit-key="' +
         esc(key) +
+        '" data-initial-take="' +
+        esc(takeVal) +
         '" min="0" max="' +
         avail +
         '" step="1" value="' +
@@ -201,14 +209,38 @@
     syncEntireUi(rowEl);
   }
 
-  function readBreakdownFromInputs(rowEl) {
+  function readBreakdownFromInputs(rowEl, opts) {
     var out = {};
+    var editMode = !!(opts && opts.editMode);
+    var any = false;
     rowEl.querySelectorAll(".lb-kit-bd-take").forEach(function (inp) {
       var k = inp.getAttribute("data-kit-key") || "";
-      var v = parseInt(String(inp.value || "0"), 10) || 0;
-      if (k && v > 0) out[k] = v;
+      if (!k) return;
+      var raw = String(inp.value == null ? "" : inp.value).trim();
+      if (raw === "") {
+        if (editMode) {
+          // Пустой инпут на edit = оставить как было (data-initial-take / own).
+          var keep = parseInt(String(inp.getAttribute("data-initial-take") || ""), 10);
+          if (!isNaN(keep) && keep > 0) {
+            out[k] = keep;
+            any = true;
+          }
+        }
+        return;
+      }
+      var v = parseInt(raw, 10);
+      if (isNaN(v) || v < 0) v = 0;
+      any = true;
+      if (editMode) {
+        // Явный 0 на edit тоже передаём (вернуть на остаток); create — только >0.
+        out[k] = v;
+      } else if (v > 0) {
+        out[k] = v;
+      }
     });
-    return Object.keys(out).length ? out : null;
+    if (!any) return null;
+    if (!editMode) return Object.keys(out).length ? out : null;
+    return out;
   }
 
   function readBreakdownFromHidden(rowEl) {
@@ -229,16 +261,30 @@
     }
   }
 
+  function isVisitEditMode() {
+    return !!global.__lbVisitEditMode;
+  }
+
   function readBreakdown(rowEl) {
-    return readBreakdownFromInputs(rowEl) || readBreakdownFromHidden(rowEl);
+    var opts = { editMode: isVisitEditMode() };
+    var fromInputs = readBreakdownFromInputs(rowEl, opts);
+    if (fromInputs) return fromInputs;
+    if (isVisitEditMode()) return fromInputs; // на edit пустые инпуты уже развёрнуты в keep; null = явные нули
+    return readBreakdownFromHidden(rowEl);
   }
 
   function syncRowBreakdownHidden(rowEl) {
     var hid = rowEl.querySelector(".vsk-breakdown, .lb-kit-breakdown-hidden, [data-lb-kit-breakdown-hidden]");
     if (!hid) return;
-    var fromInputs = readBreakdownFromInputs(rowEl);
+    var fromInputs = readBreakdownFromInputs(rowEl, { editMode: isVisitEditMode() });
     if (fromInputs) {
-      hid.value = JSON.stringify(fromInputs);
+      // На edit сохраняем и нули (явный возврат на остаток).
+      var payload = {};
+      Object.keys(fromInputs).forEach(function (k) {
+        var v = parseInt(String(fromInputs[k] || 0), 10) || 0;
+        if (isVisitEditMode() || v > 0) payload[k] = v;
+      });
+      hid.value = JSON.stringify(payload);
       return;
     }
     // Не затираем hidden, если инпуты пусты (например, ещё не отрисована таблица).
@@ -337,6 +383,7 @@
   function collectStockKitLines(wrapEl, rowSelector) {
     var sel = rowSelector || ".lb-kit-stock-row, .visit-stock-kit-row";
     var lines = [];
+    var editMode = isVisitEditMode();
     (wrapEl ? wrapEl.querySelectorAll(sel) : document.querySelectorAll(sel)).forEach(function (row) {
       var kid = parseInt(String((row.querySelector(".lb-kit-id, .vsk-kit-id") || {}).value || "0"), 10) || 0;
       if (kid <= 0) return;
@@ -348,8 +395,33 @@
         Object.keys(bd).forEach(function (k) {
           bu += parseInt(String(bd[k] || 0), 10) || 0;
         });
+        if (!editMode) {
+          var posOnly = {};
+          Object.keys(bd).forEach(function (k) {
+            var v = parseInt(String(bd[k] || 0), 10) || 0;
+            if (v > 0) posOnly[k] = v;
+          });
+          bd = Object.keys(posOnly).length ? posOnly : null;
+        } else {
+          // edit: убрать ключи с 0 из payload для склада, blanks_used уже 0 если все нули
+          var cleaned = {};
+          Object.keys(bd).forEach(function (k) {
+            var v = parseInt(String(bd[k] || 0), 10) || 0;
+            if (v > 0) cleaned[k] = v;
+          });
+          bd = Object.keys(cleaned).length ? cleaned : null;
+        }
       } else if (!ue) {
-        bu = parseInt(String((simpleBlanksInput(row) || {}).value || "0"), 10) || 0;
+        var simpleRaw = String((simpleBlanksInput(row) || {}).value || "").trim();
+        if (editMode && simpleRaw === "") {
+          var initSimple = parseInt(
+            String((simpleBlanksInput(row) || {}).getAttribute("data-initial-take") || ""),
+            10
+          );
+          bu = !isNaN(initSimple) && initSimple > 0 ? initSimple : 0;
+        } else {
+          bu = parseInt(simpleRaw || "0", 10) || 0;
+        }
         // Один вид в комплекте + введено общее кол-во → собрать breakdown явно.
         if (bu > 0 && hasKeyedBreakdown(kit) && kit.per_key.length === 1) {
           var onlyKey = String(kit.per_key[0].key || "");

@@ -29,6 +29,13 @@ from app.amortization_levels import (
     parse_amortization_input,
     resolve_amortization_amount,
 )
+from app.visit_calc_modes import (
+    client_type_for_calc_mode,
+    mode_allows_zero_amount,
+    parse_visit_calc_mode_input,
+    resolve_salon_cut_pct_for_visit,
+    visit_calc_mode_choices,
+)
 from app.db.models import (
     Client,
     ClientPaymentKind,
@@ -73,7 +80,6 @@ from app.kit_inlay_visit import (
     build_payload_from_input,
     coerce_kit_kind,
     effective_requires_kit_block,
-    get_salon_cut_pct,
     read_visit_master_form_state,
     service_requires_kit_block,
 )
@@ -188,6 +194,15 @@ def effective_amount_from_client(line: VisitServiceLineInput) -> float:
     return base
 
 
+def _effective_calc_mode_code(header: VisitHeaderInput) -> str | None:
+    """Код режима; legacy: client_type=SELF без calc_mode_code → SELF."""
+    if header.calc_mode_code:
+        return header.calc_mode_code
+    if header.client_type == VisitClientType.SELF:
+        return "SELF"
+    return None
+
+
 def _line_may_defer_client_amount_to_kit(line: VisitServiceLineInput) -> bool:
     return (
         (line.kit_kind or "").upper() == "STOCK"
@@ -213,6 +228,9 @@ class VisitHeaderInput:
     same_master_shares_all_services: bool
     visit_master_allocations: list[tuple[int, int]]
     booking_id: int | None = None
+    calc_mode_code: str | None = None
+    previous_calc_mode_code: str | None = None
+    previous_salon_cut_pct: float | None = None
 
 
 @dataclass
@@ -292,6 +310,7 @@ def _line_kit_inlay_adapter(line: VisitServiceLineInput, header: VisitHeaderInpu
         draft_instagram=header.draft_instagram,
         draft_other_contact=header.draft_other_contact,
         client_type=header.client_type,
+        calc_mode_code=header.calc_mode_code,
         client_discount_percent=line.client_discount_percent,
         performed_date=header.performed_date,
         duration_minutes=header.duration_minutes,
@@ -342,6 +361,15 @@ def _line_kit_inlay_adapter(line: VisitServiceLineInput, header: VisitHeaderInpu
     )
 
 
+def _stock_line_has_positive_writeoff(sk: StockKitLineInput) -> bool:
+    if sk.use_entire:
+        return True
+    if int(sk.blanks_used or 0) > 0:
+        return True
+    ub = sk.usage_by_key or {}
+    return any(int(v or 0) > 0 for v in ub.values())
+
+
 def compute_visit_service_line(
     db: Session,
     line: VisitServiceLineInput,
@@ -349,6 +377,7 @@ def compute_visit_service_line(
     *,
     default_mix_bonus_master_id: int | None = None,
     apply_kit_stock: bool = True,
+    allow_zero_kit_writeoff: bool = False,
 ) -> VisitServiceLineComputed:
     if line.service_id <= 0:
         raise ValueError("Выберите услугу")
@@ -368,7 +397,15 @@ def compute_visit_service_line(
         kanekalon_grams=line.kanekalon_grams,
         kudri_grams=line.kudri_grams,
     )
-    salon_pct = get_salon_cut_pct(db, default_mix_bonus_master_id)
+    calc_mode = _effective_calc_mode_code(header)
+    salon_pct = resolve_salon_cut_pct_for_visit(
+        db,
+        calc_mode_code=calc_mode,
+        master_id=default_mix_bonus_master_id,
+        previous_code=header.previous_calc_mode_code,
+        previous_salon_pct=header.previous_salon_cut_pct,
+    )
+    allow_zero = mode_allows_zero_amount(db, calc_mode)
 
     kit_cost_total = 0.0
     kit_client_total = 0.0
@@ -381,12 +418,15 @@ def compute_visit_service_line(
 
     if need_kit:
         kinp = _line_kit_inlay_adapter(line, header)
-        _build_kit_block_from_input(kinp, db)
+        _build_kit_block_from_input(kinp, db, allow_zero_writeoff=allow_zero_kit_writeoff)
         kind = line.kit_kind.upper()
         exclude_main_stock_cost = kind == "STOCK" and bool(line.kit_paid_separately) and bool(line.stock_kit_lines)
         stock_fn = _apply_stock_kit_usage if apply_kit_stock else estimate_stock_kit_usage
         if kind == "STOCK" and line.stock_kit_lines:
             for sk in line.stock_kit_lines:
+                # Edit: явный 0 после отката склада = ничего не списывать (вернуть всё).
+                if allow_zero_kit_writeoff and not _stock_line_has_positive_writeoff(sk):
+                    continue
                 n, cost, sf, bd = stock_fn(
                     db,
                     kit_id=sk.kit_id,
@@ -492,7 +532,7 @@ def compute_visit_service_line(
     if fp_row is not None:
         fp_qty = normalize_fixed_price_qty(line.fixed_price_qty)
         unit_price, fp_work, unit_expense = unit_economics(fp_row)
-        if header.client_type != VisitClientType.SELF and base_amount_from_client <= 0:
+        if not allow_zero and base_amount_from_client <= 0:
             base_amount_from_client = unit_price * fp_qty
         amount_from_client = base_amount_from_client + float(kit_client_total or 0.0)
         cost_total += unit_expense * fp_qty
@@ -597,7 +637,7 @@ def _attach_fixed_price_qty(payload: Any, line: VisitServiceLineInput, service: 
 
 
 def _line_needs_client_amount(db: Session, header: VisitHeaderInput, line: VisitServiceLineInput) -> bool:
-    if header.client_type == VisitClientType.SELF:
+    if mode_allows_zero_amount(db, _effective_calc_mode_code(header)):
         return False
     if effective_amount_from_client(line) > 0:
         return False
@@ -764,7 +804,12 @@ def save_visit_with_services(
         addons_total=0,
         cost_total=0,
         profit_before_split=0,
-        salon_cut_pct_at_time=get_salon_cut_pct(db, master_id),
+        calc_mode_code=_effective_calc_mode_code(inp.header),
+        salon_cut_pct_at_time=resolve_salon_cut_pct_for_visit(
+            db,
+            calc_mode_code=_effective_calc_mode_code(inp.header),
+            master_id=master_id,
+        ),
         salon_profit=0,
         masters_pool=0,
         studio_fund_amount=0,
@@ -781,6 +826,7 @@ def save_visit_with_services(
             db.add(VisitMaster(visit_id=visit.id, master_id=mid, percent=pct))
         db.flush()
 
+    allow_zero = mode_allows_zero_amount(db, _effective_calc_mode_code(inp.header))
     for idx, line in enumerate(inp.lines):
         if _line_needs_client_amount(db, inp.header, line):
             raise ValueError("Укажите сумму с клиента за услугу и/или за комплект.")
@@ -790,7 +836,7 @@ def save_visit_with_services(
             inp.header,
             default_mix_bonus_master_id=master_id,
         )
-        if inp.header.client_type != VisitClientType.SELF and float(computed.amount_from_client or 0) <= 0:
+        if not allow_zero and float(computed.amount_from_client or 0) <= 0:
             raise ValueError("Укажите сумму с клиента за услугу и/или за комплект.")
         kinp = _line_kit_inlay_adapter(line, inp.header)
         payload = build_payload_from_input(kinp, db)
@@ -1052,6 +1098,7 @@ def _visit_audit_snapshot(visit: Visit, db: Session | None = None) -> dict[str, 
     return {
         "client_id": visit.client_id,
         "client_type": visit.client_type,
+        "calc_mode_code": visit.calc_mode_code,
         "booking_id": visit.booking_id,
         "performed_date": visit.performed_date,
         "duration_minutes": visit.duration_minutes,
@@ -1471,7 +1518,19 @@ def parse_multi_service_visit_form(
     except ValueError:
         masters_scope = VisitMastersScope.VISIT
 
-    ct = VisitClientType.SELF if g_bool("client_is_self") else VisitClientType.RETURNING
+    calc_mode_raw = g("calc_mode_code", "")
+    if not calc_mode_raw.strip() and g_bool("client_is_self"):
+        calc_mode_raw = "SELF"
+    if db is not None:
+        calc_choices = visit_calc_mode_choices(db, current_code=calc_mode_raw.strip() or None)
+        calc_mode_code = parse_visit_calc_mode_input(
+            calc_mode_raw, [c.code for c in calc_choices]
+        )
+    else:
+        calc_mode_code = parse_visit_calc_mode_input(
+            calc_mode_raw, [calc_mode_raw.strip()] if calc_mode_raw.strip() else []
+        )
+    ct = client_type_for_calc_mode(calc_mode_code)
     pd_raw = g("performed_date", "")
     try:
         performed_date = parse_date_iso(pd_raw, field_name="performed_date") if pd_raw else date.today()
@@ -1508,6 +1567,7 @@ def parse_multi_service_visit_form(
         same_master_shares_all_services=g_bool("same_master_shares_all_services"),
         visit_master_allocations=visit_master_allocations,
         booking_id=booking_id,
+        calc_mode_code=calc_mode_code,
     )
 
     lines = [_parse_line_from_form(form, i, db=db) for i in indices]
@@ -1656,7 +1716,10 @@ def _insert_visit_service_from_line(
         inp.header,
         default_mix_bonus_master_id=editor_user_id,
     )
-    if inp.header.client_type != VisitClientType.SELF and float(computed.amount_from_client or 0) <= 0:
+    if (
+        not mode_allows_zero_amount(db, _effective_calc_mode_code(inp.header))
+        and float(computed.amount_from_client or 0) <= 0
+    ):
         raise ValueError("Укажите сумму с клиента за услугу и/или за комплект.")
     kinp = _line_kit_inlay_adapter(line, inp.header)
     payload = build_payload_from_input(kinp, db)
@@ -1782,10 +1845,14 @@ def update_visit_with_services(
         if not vs.is_cancelled
     }
 
+    inp.header.previous_calc_mode_code = visit.calc_mode_code
+    inp.header.previous_salon_cut_pct = float(visit.salon_cut_pct_at_time or 0)
+
     visit.performed_date = performed_dt
     visit.duration_minutes = max(0, inp.header.duration_minutes)
     visit.client_id = client.id
     visit.client_type = inp.header.client_type
+    visit.calc_mode_code = _effective_calc_mode_code(inp.header)
     visit.client_age_group = client.age_group
     visit.masters_scope = inp.header.masters_scope
     visit.same_master_shares_all_services = inp.header.same_master_shares_all_services
@@ -1836,6 +1903,7 @@ def update_visit_with_services(
                 line,
                 inp.header,
                 default_mix_bonus_master_id=editor_user_id,
+                allow_zero_kit_writeoff=True,
             )
             kinp = _line_kit_inlay_adapter(line, inp.header)
             payload = build_payload_from_input(kinp, db)

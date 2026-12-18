@@ -255,7 +255,7 @@
             <tr>
               <td class="lb-nowrap"><a href="/bookings/{{ b.id }}">#{{ b.id }}</a></td>
               <td class="lb-nowrap">{{ format_naive_utc_datetime(b.planned_date, display_tz) }}</td>
-              <td class="lb-nowrap">{% if b.kind.value == "VISIT" %}Визит{% else %}Продажа{% endif %}</td>
+              <td class="lb-nowrap">{{ booking_kind_label(b.kind) }}</td>
               <td class="lb-cell-name">
                 {% if b.kind.value == "VISIT" and b.masters %}
                   {% for bm in b.masters %}
@@ -307,6 +307,148 @@
               <td class="lb-nowrap">{{ "%.0f"|format(v.amount_from_client) }}</td>
               <td class="lb-nowrap">
                 {% if v.is_cancelled %}❌ аннулирован{% else %}—{% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    {% endif %}
+
+    <h3 class="section-title">Работы</h3>
+    {% if not work_rows %}
+      <p class="muted">Пока нет работ.</p>
+    {% else %}
+      <div class="lb-table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="lb-nowrap">Работа</th>
+            <th class="lb-nowrap">Вид</th>
+            <th>Мастера</th>
+            <th class="lb-nowrap">Сумма, ₽</th>
+            <th class="lb-nowrap">Статус</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in work_rows %}
+            {% set w = row.work %}
+            <tr{% if w.is_voided %} class="lb-visit-row-cancelled"{% endif %}>
+              <td class="lb-nowrap">
+                <a href="/sales/work/{{ w.id }}">№{{ w.id }}, {{ row.date.strftime("%d.%m.%Y") if row.date else "—" }}</a>
+              </td>
+              <td class="lb-nowrap">{{ row.kind_label }}</td>
+              <td class="lb-cell-name">{{ row.masters_label }}</td>
+              <td class="lb-nowrap">{% if w.amount_from_client is not none %}{{ w.amount_from_client }}{% else %}—{% endif %}</td>
+              <td class="lb-nowrap">{% if w.is_voided %}❌ аннулирована{% else %}—{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    {% endif %}
+
+    <h3 class="section-title">Продажи товаров</h3>
+    {% if not sale_rows %}
+      <p class="muted">Пока нет продаж.</p>
+    {% else %}
+      <div class="lb-table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="lb-nowrap">Продажа</th>
+            <th class="lb-nowrap">Вид</th>
+            <th>Описание</th>
+            <th class="lb-nowrap">Сумма, ₽</th>
+            <th class="lb-nowrap">Статус</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in sale_rows %}
+            {% set s = row.sale %}
+            <tr{% if s.is_voided %} class="lb-visit-row-cancelled"{% endif %}>
+              <td class="lb-nowrap">
+                <a href="/sales/products/{{ s.id }}">№{{ s.id }}, {{ s.performed_date.strftime("%d.%m.%Y") }}</a>
+              </td>
+              <td class="lb-nowrap">{{ row.kind_label }}</td>
+              <td class="lb-cell-service">{{ row.description }}</td>
+              <td class="lb-nowrap">{{ s.amount_from_client }}</td>
+              <td class="lb-nowrap">{% if s.is_voided %}❌ аннулирована{% else %}—{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    {% endif %}
+
+    <h3 class="section-title">Консультации</h3>
+    {% if not consultation_rows %}
+      <p class="muted">Пока нет консультаций.</p>
+    {% else %}
+      <div class="lb-table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="lb-nowrap">Консультация</th>
+            <th>Виды / услуга</th>
+            <th class="lb-nowrap">Кто провёл</th>
+            <th>Комментарий</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in consultation_rows %}
+            {% set c = row.consultation %}
+            <tr>
+              <td class="lb-nowrap">
+                <a href="/consultations/{{ c.id }}">№{{ c.id }}, {{ format_naive_utc_datetime(c.consultation_date, display_tz) }}</a>
+              </td>
+              <td class="lb-cell-service">
+                {{ row.types_line }}
+                {% if row.service_name and row.service_name != "—" %}
+                  <span class="muted">·</span> {{ row.service_name }}
+                {% endif %}
+              </td>
+              <td class="lb-nowrap">{{ row.conducted_by }}</td>
+              <td class="lb-cell-service">{{ row.comment_brief }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    {% endif %}
+
+    <h3 class="section-title">Резервы комплектов</h3>
+    {% if not kit_reserve_rows %}
+      <p class="muted">Нет резервов на этого клиента.</p>
+    {% else %}
+      <div class="lb-table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Комплект</th>
+            <th class="lb-nowrap">Дата</th>
+            <th class="lb-nowrap">Зарезервировано</th>
+            <th class="lb-nowrap">Кто зарезервировал</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in kit_reserve_rows %}
+            <tr>
+              <td class="lb-cell-name">
+                {% if r.kit %}
+                  <a href="/kits/{{ r.kit_id }}">{{ r.kit.sku }}{% if r.kit.title %} — {{ r.kit.title }}{% endif %}</a>
+                {% else %}
+                  <a href="/kits/{{ r.kit_id }}">#{{ r.kit_id }}</a>
+                {% endif %}
+              </td>
+              <td class="lb-nowrap">{{ format_naive_utc_datetime(r.reserved_at, display_tz) }}</td>
+              <td class="lb-nowrap">{{ r.pieces_reserved }}</td>
+              <td class="lb-nowrap">
+                {% if r.reserved_by_user %}
+                  {{ r.reserved_by_user.display_name or r.reserved_by_user.username }}
+                {% else %}
+                  —
+                {% endif %}
               </td>
             </tr>
           {% endfor %}

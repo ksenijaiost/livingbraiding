@@ -822,7 +822,15 @@ def parse_kit_inlay_form(
         own_extra_stock_kit_lines[0].kit_id if own_extra_stock_kit_lines else g_int("own_extra_stock_kit_id", 0)
     )
 
-    ct = VisitClientType.SELF if g_bool("client_is_self") else VisitClientType.RETURNING
+    calc_mode_raw = g("calc_mode_code", "").strip()
+    if not calc_mode_raw and g_bool("client_is_self"):
+        calc_mode_raw = "SELF"
+    calc_mode_code = calc_mode_raw or None
+    if calc_mode_code and calc_mode_code.upper() in ("NONE", "NO", "0", "NORMAL", "DEFAULT"):
+        calc_mode_code = None
+    from app.visit_calc_modes import client_type_for_calc_mode
+
+    ct = client_type_for_calc_mode(calc_mode_code)
     disc_pct = _parse_visit_client_discount_percent(g)
 
     pd_raw = g("performed_date", "")
@@ -863,6 +871,7 @@ def parse_kit_inlay_form(
         draft_instagram=g("draft_instagram"),
         draft_other_contact=g("draft_other_contact"),
         client_type=ct,
+        calc_mode_code=calc_mode_code,
         client_discount_percent=disc_pct,
         performed_date=performed_date,
         duration_minutes=g_int("duration_h", 0) * 60 + g_int("duration_m", 0),
@@ -990,6 +999,7 @@ class KitInlayFormInput:
     own_corr_client_payment_kind: ClientPaymentKind = ClientPaymentKind.CASH
     own_corr_master_id: int | None = None
     client_payment_kind: ClientPaymentKind = ClientPaymentKind.CASH
+    calc_mode_code: str | None = None
 
 
 def _answers_labels_display_from_specs(
@@ -1032,8 +1042,21 @@ def coerce_kit_kind(
     return kind
 
 
+def _stock_line_input_has_positive_writeoff(line: StockKitLineInput) -> bool:
+    if line.use_entire:
+        return True
+    if int(line.blanks_used or 0) > 0:
+        return True
+    ub = line.usage_by_key or {}
+    return any(int(v or 0) > 0 for v in ub.values())
+
+
 def _build_kit_block_from_input(
-    inp: KitInlayFormInput, db: Session, *, ensure_available: bool = True
+    inp: KitInlayFormInput,
+    db: Session,
+    *,
+    ensure_available: bool = True,
+    allow_zero_writeoff: bool = False,
 ) -> KitBlock:
     kind = coerce_kit_kind(
         inp.kit_kind,
@@ -1047,6 +1070,8 @@ def _build_kit_block_from_input(
             raise ValueError("Выберите комплект из наличия")
         from_stocks: list[KitFromStock] = []
         for line in lines:
+            # Edit: явный 0 — комплект остаётся в details, склад не трогаем (уже откатили).
+            skip_qty = allow_zero_writeoff and not _stock_line_input_has_positive_writeoff(line)
             kit_row = _validate_stock_selection(
                 db,
                 kit_id=line.kit_id,
@@ -1054,7 +1079,7 @@ def _build_kit_block_from_input(
                 blanks_used=line.blanks_used,
                 client_id=inp.existing_client_id,
                 usage_by_key=line.usage_by_key,
-                ensure_available=ensure_available,
+                ensure_available=False if skip_qty else ensure_available,
             )
             from_stocks.append(
                 KitFromStock(
@@ -1257,7 +1282,12 @@ def validate_master_visit_step1(db: Session, inp: KitInlayFormInput) -> None:
         if inp.mix_complexity is None:
             raise ValueError("Укажите сложность смешки")
 
-    if inp.client_type != VisitClientType.SELF and inp.amount_from_client <= 0:
+    from app.visit_calc_modes import mode_allows_zero_amount
+
+    calc_mode = inp.calc_mode_code
+    if not calc_mode and inp.client_type == VisitClientType.SELF:
+        calc_mode = "SELF"
+    if not mode_allows_zero_amount(db, calc_mode) and inp.amount_from_client <= 0:
         has_stock_kit = (
             (inp.kit_kind or "").upper() == "STOCK"
             and bool(inp.stock_kit_lines)

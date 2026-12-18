@@ -255,6 +255,7 @@ def admin_visit_detail(
     from app.hourly_help import build_hourly_help_display_rows, hourly_help_rows_from_visit
 
     hourly_help_rows = build_hourly_help_display_rows(hourly_help_rows_from_visit(visit), db)
+    from app.visit_calc_modes import visit_calc_mode_label
 
     return templates.TemplateResponse(
         "admin_visit_detail.html",
@@ -262,6 +263,7 @@ def admin_visit_detail(
             request,
             current_user=current_user,
             visit=visit,
+            visit_calc_mode_label=visit_calc_mode_label(db, visit.calc_mode_code),
             audit_rows=audit_rows,
             service_displays=service_displays,
             sorted_services=sorted_services,

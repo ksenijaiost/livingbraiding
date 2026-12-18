@@ -446,6 +446,10 @@
               onclick="return confirm('Сохранить работу? Склад будет обновлён, начисления ЗП созданы.');">Сохранить работу</button>
             <button type="submit" class="secondary" form="work-draft-unlock-form">Снять блокировку</button>
           {% endif %}
+          {% if can_delete_draft %}
+            <button type="submit" class="secondary" form="work-draft-delete-form"
+              onclick="return confirm('Удалить черновик безвозвратно?');">Удалить черновик</button>
+          {% endif %}
           <a href="/master/mywork"><button type="button" class="secondary">Моя работа</button></a>
         {% else %}
           <button type="submit">Сохранить</button>
@@ -455,6 +459,9 @@
     </form>
     {% if draft_id and not draft_readonly %}
       <form id="work-draft-unlock-form" method="post" action="/sales/work/draft/{{ draft_id }}/unlock" style="pointer-events:auto;"></form>
+    {% endif %}
+    {% if draft_id and can_delete_draft %}
+      <form id="work-draft-delete-form" method="post" action="/sales/work/draft/{{ draft_id }}/delete" style="pointer-events:auto;"></form>
     {% endif %}
   </div>
 

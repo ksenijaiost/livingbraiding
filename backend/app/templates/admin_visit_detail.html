@@ -65,7 +65,7 @@
       <span class="muted" style="margin-left:8px;">{{ client_phone_or_via_html(visit.client) }}</span>
     </p>
     <p class="muted">
-      Свой: {% if visit.client_type.value == 'SELF' %}да{% else %}нет{% endif %}
+      Режим расчёта: {{ visit_calc_mode_label or 'Обычный' }}
     </p>
 
     {% if visit.photo_1 or visit.photo_2 or visit.photo_3 %}

@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
@@ -48,6 +48,10 @@ from app.amortization_levels import (
     amortization_rubles_map,
     choices_for_template,
 )
+from app.visit_calc_modes import (
+    choices_for_template as visit_calc_mode_choices_for_template,
+    visit_calc_mode_choices,
+)
 from app.kit_inlay_visit import (
     collect_questionnaire_prefill_from_form,
     get_salon_cut_pct,
@@ -66,12 +70,14 @@ from app.visit_multi_service import (
 from app.visit_draft import (
     acquire_draft_lock,
     collect_form_dict,
+    delete_open_visit_draft,
     draft_lock_banner_for_holder,
     finalize_visit_draft,
     form_dict_from_json,
     parse_draft_form,
     release_draft_lock,
     save_visit_draft,
+    user_can_delete_draft,
     user_can_edit_draft,
     user_can_view_draft,
 )
@@ -403,6 +409,15 @@ def _master_visit_step1_template_response(
     for ch in amort_choices:
         amort_rubles.setdefault(ch.code, float(ch.amount))
     amort_default = amort_choices[0].code if amort_choices else "MIN"
+    calc_current = (form_prefill.get("calc_mode_code") or "").strip() or None
+    calc_salon_raw = (form_prefill.get("salon_cut_pct_at_time") or "").strip()
+    try:
+        calc_current_salon = float(calc_salon_raw) if calc_salon_raw else None
+    except ValueError:
+        calc_current_salon = None
+    calc_choices = visit_calc_mode_choices(
+        db, calc_current, current_salon_pct=calc_current_salon
+    )
     return templates.TemplateResponse(
         "master_visit_step1.html",
         _ctx(
@@ -430,6 +445,10 @@ def _master_visit_step1_template_response(
             amortization_rubles=amort_rubles,
             amortization_rubles_json=json.dumps(amort_rubles, ensure_ascii=False),
             amortization_default_code=amort_default,
+            visit_calc_modes=visit_calc_mode_choices_for_template(calc_choices),
+            visit_calc_modes_json=json.dumps(
+                visit_calc_mode_choices_for_template(calc_choices), ensure_ascii=False
+            ),
             correction_catalog_json=json.dumps(
                 _zakaz_subcategory_services_map(db, "Коррекция комплекта"),
                 ensure_ascii=False,
@@ -448,6 +467,7 @@ def _master_visit_step1_template_response(
             is_draft=is_draft,
             draft_id=draft_id,
             draft_readonly=draft_readonly,
+            can_delete_draft=_can_delete_visit_draft_flag(db, current_user, draft_id),
             lock_banner=lock_banner,
             draft_saved=draft_saved,
             is_edit=is_edit,
@@ -524,6 +544,17 @@ async def _draft_form_response_from_error(
         draft_readonly=draft_readonly,
         lock_banner=lock_banner,
     )
+
+
+def _can_delete_visit_draft_flag(
+    db: Session, current_user: AuthUser, draft_id: int | None
+) -> bool:
+    if not draft_id:
+        return False
+    draft = db.get(VisitDraft, int(draft_id))
+    if draft is None:
+        return False
+    return user_can_delete_draft(current_user, draft, db)
 
 
 def _load_draft_form_context(
@@ -995,4 +1026,24 @@ def master_visit_draft_unlock_post(
         release_draft_lock(db, draft, current_user.id)
         db.commit()
     return RedirectResponse(f"/master/visit/draft/{draft_id}", status_code=303)
+
+
+@router.post("/master/visit/draft/{draft_id}/delete")
+def master_visit_draft_delete_post(
+    draft_id: int,
+    current_user: AuthUser = Depends(
+        require_role(UserRole.MASTER, UserRole.ADMIN, UserRole.ADMIN_SUPER)
+    ),
+    db: Session = Depends(get_db),
+):
+    draft = db.get(VisitDraft, int(draft_id))
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Черновик не найден")
+    if draft.finalized_visit_id is not None:
+        raise HTTPException(status_code=400, detail="Нельзя удалить финализированный черновик")
+    if not user_can_delete_draft(current_user, draft, db):
+        raise HTTPException(status_code=403, detail="Недостаточно прав")
+    delete_open_visit_draft(db, int(draft_id))
+    db.commit()
+    return RedirectResponse("/", status_code=303)
 

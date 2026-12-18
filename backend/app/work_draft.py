@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.datastructures import UploadFile
 
 from app.auth import AuthUser
-from app.media_store import note_dropped_media_refs
+from app.media_store import note_dropped_media_refs, note_media_for_release
+from app.role_access import role_is_admin_staff
 from app.db.models import (
     Client,
     User,
@@ -205,6 +206,34 @@ def user_can_edit_draft(user: AuthUser, draft: WorkDraft, db: Session) -> bool:
     if user.role != UserRole.MASTER:
         return False
     return user_is_draft_participant(db, user.id, int(draft.id))
+
+
+def user_can_delete_draft(user: AuthUser, draft: WorkDraft, db: Session) -> bool:
+    """Удаление открытого черновика: ADMIN*/TECHSPEC или мастер-участник/создатель."""
+    if draft.finalized_work_id is not None:
+        return False
+    if UserRole.TECHSPEC in user.roles or UserRole.ADMIN_SUPER in user.roles:
+        return True
+    if role_is_admin_staff(user.role):
+        return True
+    if user.role == UserRole.MASTER:
+        if user_is_draft_participant(db, user.id, int(draft.id)):
+            return True
+        return int(draft.created_by_user_id or 0) == int(user.id)
+    return False
+
+
+def delete_open_work_draft(db: Session, draft_id: int) -> WorkDraft:
+    """Удалить открытый черновик работы. Финализированный — ValueError."""
+    draft = db.get(WorkDraft, int(draft_id))
+    if draft is None:
+        raise LookupError("Черновик не найден.")
+    if draft.finalized_work_id is not None:
+        raise ValueError("Нельзя удалить финализированный черновик.")
+    note_media_for_release(db, draft.form_json)
+    db.delete(draft)
+    db.flush()
+    return draft
 
 
 def _lock_is_active(draft: WorkDraft, now: datetime | None = None) -> bool:
