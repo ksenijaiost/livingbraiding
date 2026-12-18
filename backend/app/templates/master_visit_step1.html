@@ -715,6 +715,10 @@
             <button type="submit" formaction="/master/visit/draft/{{ draft_id }}/finalize" formmethod="post" onclick="return confirm('Сохранить визит? Склад будет списан, начисления ЗП созданы.');">Сохранить визит</button>
             <button type="submit" class="secondary" form="visit-draft-unlock-form">Снять блокировку</button>
           {% endif %}
+          {% if can_delete_draft %}
+            <button type="submit" class="secondary" form="visit-draft-delete-form"
+              onclick="return confirm('Удалить черновик безвозвратно?');">Удалить черновик</button>
+          {% endif %}
           <a href="/master/mywork"><button type="button" class="secondary">Моя работа</button></a>
         {% elif is_edit %}
           <button type="submit">Сохранить изменения</button>
@@ -728,6 +732,9 @@
     </form>
     {% if draft_id and not draft_readonly %}
       <form id="visit-draft-unlock-form" method="post" action="/master/visit/draft/{{ draft_id }}/unlock"></form>
+    {% endif %}
+    {% if draft_id and can_delete_draft %}
+      <form id="visit-draft-delete-form" method="post" action="/master/visit/draft/{{ draft_id }}/delete"></form>
     {% endif %}
   </div>
   <script>

@@ -11,7 +11,7 @@ from datetime import date, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
@@ -369,11 +369,25 @@ def _work_new_template_response(
             is_draft=is_draft,
             draft_id=draft_id,
             draft_readonly=draft_readonly,
+            can_delete_draft=_can_delete_work_draft_flag(db, current_user, draft_id),
             lock_banner=lock_banner,
             draft_saved=draft_saved,
         ),
         status_code=status_code,
     )
+
+
+def _can_delete_work_draft_flag(
+    db: Session, current_user: AuthUser, draft_id: int | None
+) -> bool:
+    if not draft_id:
+        return False
+    from app.work_draft import user_can_delete_draft
+
+    draft = db.get(WorkDraft, int(draft_id))
+    if draft is None:
+        return False
+    return user_can_delete_draft(current_user, draft, db)
 
 
 def _draft_lock_banner(db: Session, draft: WorkDraft, *, exclude_user_id: int | None = None) -> dict[str, str] | None:
@@ -1423,6 +1437,28 @@ def work_draft_unlock_post(
         release_draft_lock(db, draft, current_user.id)
         db.commit()
     return RedirectResponse(f"/sales/work/draft/{draft_id}", status_code=303)
+
+
+@router.post("/draft/{draft_id}/delete")
+def work_draft_delete_post(
+    draft_id: int,
+    current_user: AuthUser = Depends(
+        require_role(UserRole.MASTER, UserRole.ADMIN, UserRole.ADMIN_SUPER)
+    ),
+    db: Session = Depends(get_db),
+):
+    from app.work_draft import delete_open_work_draft, user_can_delete_draft
+
+    draft = db.get(WorkDraft, int(draft_id))
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Черновик не найден")
+    if draft.finalized_work_id is not None:
+        raise HTTPException(status_code=400, detail="Нельзя удалить финализированный черновик")
+    if not user_can_delete_draft(current_user, draft, db):
+        raise HTTPException(status_code=403, detail="Недостаточно прав")
+    delete_open_work_draft(db, int(draft_id))
+    db.commit()
+    return RedirectResponse("/", status_code=303)
 
 
 @router.post("/new")
