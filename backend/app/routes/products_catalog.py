@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 from types import SimpleNamespace
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -32,7 +32,7 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.forms_parse import parse_bool, parse_optional_float
-from app.price_ordering import price_sort_key, service_sort_price
+from app.price_ordering import catalog_row_sort_key, normalize_price_list_sort, service_sort_price
 from app.ru_labels import format_price_integer_rub
 from app.fixed_price_visit import (
     FIXED_PRICE_VISIT_CATEGORY,
@@ -418,10 +418,15 @@ def _format_product_catalog_price(s: Service) -> str | None:
     return None
 
 
-def _sort_catalog_rows(rows: list[SimpleNamespace]) -> list[SimpleNamespace]:
+def _sort_catalog_rows(rows: list[SimpleNamespace], *, sort: str) -> list[SimpleNamespace]:
     return sorted(
         rows,
-        key=lambda r: price_sort_key(r.price, name=r.name, secondary=(0 if bool(r.is_active) else 1, int(r.id or 0))),
+        key=lambda r: catalog_row_sort_key(
+            sort=sort,
+            name=r.name,
+            price=r.price,
+            secondary=(0 if bool(r.is_active) else 1, int(r.id or 0)),
+        ),
     )
 
 
@@ -431,9 +436,11 @@ def products_catalog_view(
     category: str | None = None,
     msg: str | None = None,
     err: str | None = None,
+    sort: str | None = None,
     current_user: AuthUser = Depends(require_role(UserRole.MASTER, UserRole.ADMIN, UserRole.ADMIN_SUPER)),
     db: Session = Depends(get_db),
 ):
+    price_list_sort = normalize_price_list_sort(sort)
     # Исторически сюда попадали категории "товаров" из services.
     # Сейчас опираемся на имена отдельных потоков.
     _SERVICE_PRODUCT_CATS = ("Заказ", "Продажа материала")
@@ -510,7 +517,7 @@ def products_catalog_view(
                 bucket[row.subcategory_name].append(_catalog_row_ns(row))
             for bucket in (groups_active, groups_inactive):
                 for sub_name, rows in list(bucket.items()):
-                    bucket[sub_name] = _sort_catalog_rows(rows)
+                    bucket[sub_name] = _sort_catalog_rows(rows, sort=price_list_sort)
             sub_names = sorted(set(groups_active.keys()) | set(groups_inactive.keys()))
             if selected == "Заказ" and "Другое" not in sub_names:
                 sub_names.append("Другое")
@@ -522,7 +529,10 @@ def products_catalog_view(
             grouped_rows = []
             for sub_name in sub_names:
                 if sub_name == RUBBER_SUBCATEGORY:
-                    combined = list(groups_active.get(sub_name, [])) + list(groups_inactive.get(sub_name, []))
+                    combined = _sort_catalog_rows(
+                        list(groups_active.get(sub_name, [])) + list(groups_inactive.get(sub_name, [])),
+                        sort=price_list_sort,
+                    )
                     grouped_rows.append(
                         SimpleNamespace(
                             subcategory_name=sub_name,
@@ -580,7 +590,11 @@ def products_catalog_view(
             for sub_name, rows in list(groups2.items()):
                 groups2[sub_name] = sorted(
                     rows,
-                    key=lambda r: price_sort_key(getattr(r, "sort_price", None), name=r.name),
+                    key=lambda r: catalog_row_sort_key(
+                        sort=price_list_sort,
+                        name=r.name,
+                        price=getattr(r, "sort_price", None),
+                    ),
                 )
             grouped_rows = [
                 SimpleNamespace(
@@ -591,6 +605,9 @@ def products_catalog_view(
                 )
                 for sub_name in sorted(groups2.keys())
             ]
+    cat_q = quote(selected or "", safe="")
+    sort_base = f"/products-catalog?category={cat_q}" if selected else "/products-catalog"
+    href_sep = "&" if selected else "?"
     return templates.TemplateResponse(
         "products_catalog_view.html",
         _ctx(
@@ -603,6 +620,9 @@ def products_catalog_view(
             blank_kit_key_issues=blank_kit_key_issues,
             msg=msg,
             err=err,
+            price_list_sort=price_list_sort,
+            price_list_sort_href_price=sort_base + href_sep + "sort=price",
+            price_list_sort_href_name=sort_base + href_sep + "sort=name",
         ),
     )
 

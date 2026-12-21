@@ -33,7 +33,7 @@ from app.db.models import (
     WorkRate,
 )
 from app.db.session import get_db
-from app.price_ordering import price_sort_key, service_sort_price
+from app.price_ordering import normalize_price_list_sort, service_list_sort_key
 from app.ru_labels import ru_master_level
 from app.time_utils import utcnow_naive
 from app.webui import ctx as _ctx
@@ -1052,6 +1052,7 @@ def service_list(
     request: Request,
     subcategory_id: int,
     err: str | None = None,
+    sort: str | None = None,
     current_user: AuthUser = _CATALOG_EDITOR,
     db: Session = Depends(get_db),
 ):
@@ -1061,20 +1062,29 @@ def service_list(
     cat = db.get(ServiceCategory, sub.category_id)
     if cat and (cat.name or "").strip() in _PRODUCT_CATALOG_ONLY_CATEGORIES:
         return RedirectResponse(url="/products-catalog?category=" + quote(cat.name, safe=""), status_code=303)
+    price_list_sort = normalize_price_list_sort(sort)
     services = sorted(
         list(
             db.scalars(
                 select(Service).where(Service.subcategory_id == subcategory_id)
             ).all()
         ),
-        key=lambda s: (
-            not bool(s.is_active),
-            *price_sort_key(service_sort_price(s), name=s.name, secondary=(int(s.id),)),
-        ),
+        key=lambda s: service_list_sort_key(s, sort=price_list_sort, secondary=(int(s.id),)),
     )
+    base = f"/admin/catalog/subcategories/{int(subcategory_id)}/services"
     return templates.TemplateResponse(
         "admin_catalog_services.html",
-        _ctx(request, current_user, category=cat, subcategory=sub, services=services, err=err),
+        _ctx(
+            request,
+            current_user,
+            category=cat,
+            subcategory=sub,
+            services=services,
+            err=err,
+            price_list_sort=price_list_sort,
+            price_list_sort_href_price=base + "?sort=price",
+            price_list_sort_href_name=base + "?sort=name",
+        ),
     )
 
 

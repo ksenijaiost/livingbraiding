@@ -18,7 +18,8 @@
       <div class="error">Некорректная цена (ожидается число, можно пусто).</div>
     {% endif %}
     <p class="muted">Прайс по уровням мастера (от / до, ₽). Пустая ячейка — в базе NULL. Три колонки — те же подписи, что в карточке сотрудника в поле «Уровень мастера»: <strong>{{ ru_master_level('JUNIOR')|capitalize }}</strong>, <strong>{{ ru_master_level('MIDDLE')|capitalize }}</strong>, <strong>{{ ru_master_level('SENIOR')|capitalize }}</strong>.</p>
-    <div class="lb-table-wrap"><table>
+    {% include "partials/price_list_sort.html" %}
+    <div class="lb-table-wrap lb-price-svc-table"><table>
       <thead>
         <tr>
           <th rowspan="2">Услуга</th>
@@ -55,6 +56,9 @@
       </tbody>
     </table>
     </div>
+    {% set price_mobile_admin = true %}
+    {% set price_mobile_format = false %}
+    {% include "partials/service_price_mobile_cards.html" %}
     {% if not services %}
       <p class="muted" style="margin-top: 12px;">Услуг пока нет.</p>
     {% endif %}

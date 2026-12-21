@@ -1,0 +1,5 @@
+<div class="lb-pcat-mobile-meta">
+  {% if r.price is not none %}Цена {{ r.price }} ₽{% else %}Цена —{% endif %}
+  {% if show_work %} · Работа {% if r.master_pay is not none %}{{ r.master_pay }}{% else %}—{% endif %}{% endif %}
+  {% if show_expense_col %} · Расход {% if r.fixed_expense is not none %}{{ r.fixed_expense }}{% else %}—{% endif %}{% endif %}
+</div>

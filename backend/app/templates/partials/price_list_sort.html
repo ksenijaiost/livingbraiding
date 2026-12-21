@@ -1,0 +1,6 @@
+{% set _sort = price_list_sort or 'price' %}
+<div class="lb-price-sort" role="group" aria-label="Сортировка прайса">
+  <span class="muted">Сортировка:</span>
+  <a href="{{ price_list_sort_href_price }}" class="{% if _sort == 'price' %}lb-price-sort-on{% else %}lb-price-sort-off{% endif %}">По цене</a>
+  <a href="{{ price_list_sort_href_name }}" class="{% if _sort == 'name' %}lb-price-sort-on{% else %}lb-price-sort-off{% endif %}">По названию</a>
+</div>

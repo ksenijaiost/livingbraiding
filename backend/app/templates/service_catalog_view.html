@@ -52,13 +52,15 @@
           <button type="submit" {% if not selected_category %}disabled{% endif %}>Показать цены</button>
         </div>
       </div>
+      <input type="hidden" name="sort" value="{{ price_list_sort or 'price' }}" />
     </form>
 
     {% if selected_subcategory and not mismatch %}
       <p class="muted" style="font-size: 13px;">
         <strong>{{ selected_category.name }}</strong> → <strong>{{ selected_subcategory.name }}</strong>
       </p>
-      <div class="lb-table-wrap"><table>
+      {% include "partials/price_list_sort.html" %}
+      <div class="lb-table-wrap lb-price-svc-table"><table>
           <thead>
             <tr>
               <th rowspan="2">Услуга</th>
@@ -91,6 +93,9 @@
           </tbody>
         </table>
       </div>
+      {% set price_mobile_admin = false %}
+      {% set price_mobile_format = true %}
+      {% include "partials/service_price_mobile_cards.html" %}
       {% if not services %}
         <p class="muted" style="margin-top: 12px;">В этой подкатегории пока нет услуг.</p>
       {% endif %}

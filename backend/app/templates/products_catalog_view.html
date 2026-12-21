@@ -153,6 +153,66 @@
         font-size: 12px;
       }
     }
+    .lb-pcat-mobile-meta { display: none; }
+    @media (max-width: 820px) {
+      .products-catalog-wrap .lb-table-wrap {
+        overflow-x: visible;
+        background: none;
+      }
+      .products-catalog-wrap table {
+        min-width: 0 !important;
+        width: 100% !important;
+        display: block;
+      }
+      .products-catalog-wrap thead { display: none; }
+      .products-catalog-wrap tbody { display: block; }
+      .products-catalog-wrap tr {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px 10px;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 10px 12px;
+        margin: 0 0 10px;
+        background: #fff;
+      }
+      .products-catalog-wrap td {
+        display: block;
+        min-width: 0 !important;
+        max-width: none !important;
+        width: auto !important;
+        padding: 0;
+        border: 0;
+      }
+      .products-catalog-wrap td.pcat-name,
+      .products-catalog-wrap td[colspan] {
+        grid-column: 1 / -1;
+      }
+      .products-catalog-wrap .lb-pcat-mobile-meta {
+        display: block;
+        margin-top: 6px;
+        font-size: 13px;
+        color: #0f172a;
+        font-weight: 600;
+      }
+      .products-catalog-wrap td.pcat-num,
+      .products-catalog-wrap td.pcat-size,
+      .products-catalog-wrap td.pcat-labels,
+      .products-catalog-wrap td.pcat-active {
+        font-size: 13px;
+      }
+      .products-catalog-wrap td[data-label]::before {
+        content: attr(data-label);
+        display: block;
+        font-size: 11px;
+        color: #64748b;
+        font-weight: 500;
+        margin-bottom: 2px;
+      }
+      .products-catalog-wrap td.pcat-actions {
+        grid-column: 1 / -1;
+      }
+    }
   </style>
   <div class="card products-catalog-wrap">
     <h2 style="margin-top: 0;">Прайс · Товары</h2>
@@ -200,7 +260,7 @@
       <div class="lb-nav-strip-tabs">
         {% if categories %}
           {% for c in categories %}
-            <a href="/products-catalog?category={{ c|urlencode }}" style="flex:0 0 auto;">
+            <a href="/products-catalog?category={{ c|urlencode }}&sort={{ price_list_sort or 'price' }}" style="flex:0 0 auto;">
               <button type="button" class="{% if c == selected_category %}{% else %}secondary{% endif %}">
                 {{ c }}
               </button>
@@ -258,6 +318,8 @@
         </div>
       {% endif %}
     {% endif %}
+
+    {% include "partials/price_list_sort.html" %}
 
     {% if grouped_rows %}
       {% for g in grouped_rows %}
@@ -333,9 +395,10 @@
                       {% else %}
                         <strong>{{ r.name }}</strong>
                       {% endif %}
+                      {% include "partials/products_catalog_mobile_price.html" %}
                     </td>
                     {% if show_size_col %}
-                      <td class="pcat-size">
+                      <td class="pcat-size" data-label="Размер">
                         {% if (row_kind == 'group_parent' or row_kind == 'plain') and role_can_edit_catalog(current_user.role) and r.id %}
                           <form method="post" action="/products-catalog/{{ r.id }}/rubber-sizes" class="pcat-size-toggle-form" data-enable="{{ '0' if r.size_checked else '1' }}" data-checked="{{ '1' if r.size_checked else '0' }}">
                             <input type="hidden" name="category" value="{{ selected_category }}" />
@@ -348,7 +411,7 @@
                       </td>
                     {% endif %}
                     {% if show_labels_col %}
-                      <td class="pcat-labels">
+                      <td class="pcat-labels" data-label="Метки">
                         {% set is_kit = r.is_used_in_kit_form %}
                         {% if role_can_edit_catalog(current_user.role) and r.id %}
                           <div class="pcat-label-stack">
@@ -365,10 +428,10 @@
                       </td>
                     {% endif %}
                     {% if role_can_edit_catalog(current_user.role) and r.id and row_kind == 'group_parent' %}
-                      <td class="pcat-num"><input class="pcat-price-locked" type="text" value="" disabled tabindex="-1" /></td>
-                      {% if show_work %}<td class="pcat-num"><input class="pcat-price-locked" type="text" value="" disabled tabindex="-1" /></td>{% endif %}
-                      {% if show_expense_col %}<td class="pcat-num"><input class="pcat-price-locked" type="text" value="" disabled tabindex="-1" /></td>{% endif %}
-                      <td class="pcat-active"><span class="muted">—</span></td>
+                      <td class="pcat-num" data-label="Сумма"><input class="pcat-price-locked" type="text" value="" disabled tabindex="-1" /></td>
+                      {% if show_work %}<td class="pcat-num" data-label="Сумма"><input class="pcat-price-locked" type="text" value="" disabled tabindex="-1" /></td>{% endif %}
+                      {% if show_expense_col %}<td class="pcat-num" data-label="Сумма"><input class="pcat-price-locked" type="text" value="" disabled tabindex="-1" /></td>{% endif %}
+                      <td class="pcat-active" data-label="Актуально"><span class="muted">—</span></td>
                       <td class="pcat-actions">
                         <form id="rubber-group-{{ r.id }}" method="post" action="/products-catalog/{{ r.id }}/rubber-group-rename">
                           <input type="hidden" name="category" value="{{ selected_category }}" />
@@ -376,10 +439,10 @@
                         </form>
                       </td>
                     {% elif role_can_edit_catalog(current_user.role) and row_kind == 'size_placeholder' %}
-                      <td class="pcat-num"><input class="pcat-price-locked" type="text" value="" disabled tabindex="-1" /></td>
-                      {% if show_work %}<td class="pcat-num"><input class="pcat-price-locked" type="text" value="" disabled tabindex="-1" /></td>{% endif %}
-                      {% if show_expense_col %}<td class="pcat-num"><input class="pcat-price-locked" type="text" value="" disabled tabindex="-1" /></td>{% endif %}
-                      <td class="pcat-active"><span class="muted">—</span></td>
+                      <td class="pcat-num" data-label="Сумма"><input class="pcat-price-locked" type="text" value="" disabled tabindex="-1" /></td>
+                      {% if show_work %}<td class="pcat-num" data-label="Сумма"><input class="pcat-price-locked" type="text" value="" disabled tabindex="-1" /></td>{% endif %}
+                      {% if show_expense_col %}<td class="pcat-num" data-label="Сумма"><input class="pcat-price-locked" type="text" value="" disabled tabindex="-1" /></td>{% endif %}
+                      <td class="pcat-active" data-label="Актуально"><span class="muted">—</span></td>
                       <td class="pcat-actions">
                         <form method="post" action="/products-catalog/{{ r.id }}/rubber-size">
                           <input type="hidden" name="category" value="{{ selected_category }}" />
@@ -389,20 +452,20 @@
                         </form>
                       </td>
                     {% elif role_can_edit_catalog(current_user.role) and r.id %}
-                      <td class="pcat-num">
-                        <input form="row-edit-{{ r.id }}" name="price" type="text" inputmode="decimal" value="{{ '' if r.price is none else r.price }}" />
+                      <td class="pcat-num" data-label="Цена">
+                        <input form="row-edit-{{ r.id }}" name="price" type="text" inputmode="decimal" value="{{ '' if r.price is none else r.price }}" aria-label="Цена" />
                       </td>
                       {% if show_work %}
-                        <td class="pcat-num">
-                          <input form="row-edit-{{ r.id }}" name="master_pay" type="text" inputmode="decimal" value="{{ '' if r.master_pay is none else r.master_pay }}" />
+                        <td class="pcat-num" data-label="Работа">
+                          <input form="row-edit-{{ r.id }}" name="master_pay" type="text" inputmode="decimal" value="{{ '' if r.master_pay is none else r.master_pay }}" aria-label="Работа" />
                         </td>
                       {% endif %}
                       {% if show_expense_col %}
-                        <td class="pcat-num">
-                          <input form="row-edit-{{ r.id }}" name="fixed_expense" type="text" inputmode="decimal" value="{{ '' if r.fixed_expense is none else r.fixed_expense }}" />
+                        <td class="pcat-num" data-label="Расход">
+                          <input form="row-edit-{{ r.id }}" name="fixed_expense" type="text" inputmode="decimal" value="{{ '' if r.fixed_expense is none else r.fixed_expense }}" aria-label="Расход" />
                         </td>
                       {% endif %}
-                      <td class="pcat-active">
+                      <td class="pcat-active" data-label="Актуально">
                         <label>
                           <input form="row-edit-{{ r.id }}" name="is_active" type="checkbox" {% if r.is_active %}checked{% endif %} />
                           <span>{% if r.is_active %}да{% else %}нет{% endif %}</span>
@@ -436,14 +499,14 @@
                         </div>
                       </td>
                     {% else %}
-                      <td class="pcat-num">{% if r.price is not none %}{{ r.price }}{% else %}<span class="muted">—</span>{% endif %}</td>
+                      <td class="pcat-num" data-label="Цена">{% if r.price is not none %}{{ r.price }}{% else %}<span class="muted">—</span>{% endif %}</td>
                       {% if show_work %}
-                        <td class="pcat-num">{% if r.master_pay is not none %}{{ r.master_pay }}{% else %}<span class="muted">—</span>{% endif %}</td>
+                        <td class="pcat-num" data-label="Работа">{% if r.master_pay is not none %}{{ r.master_pay }}{% else %}<span class="muted">—</span>{% endif %}</td>
                       {% endif %}
                       {% if show_expense_col %}
-                        <td class="pcat-num">{% if r.fixed_expense is not none %}{{ r.fixed_expense }}{% else %}<span class="muted">—</span>{% endif %}</td>
+                        <td class="pcat-num" data-label="Расход">{% if r.fixed_expense is not none %}{{ r.fixed_expense }}{% else %}<span class="muted">—</span>{% endif %}</td>
                       {% endif %}
-                      <td class="pcat-active">{% if r.is_active %}да{% else %}<span class="muted">нет</span>{% endif %}</td>
+                      <td class="pcat-active" data-label="Актуально">{% if r.is_active %}да{% else %}<span class="muted">нет</span>{% endif %}</td>
                       {% if role_can_edit_catalog(current_user.role) %}
                         <td class="pcat-actions"><span class="muted">—</span></td>
                       {% endif %}
@@ -494,10 +557,11 @@
                       {% else %}
                         <strong>{{ r.name }}</strong>
                       {% endif %}
+                      {% include "partials/products_catalog_mobile_price.html" %}
                     </td>
-                    {% if show_size_col %}<td class="pcat-size"></td>{% endif %}
+                    {% if show_size_col %}<td class="pcat-size" data-label="Размер"></td>{% endif %}
                     {% if show_labels_col %}
-                      <td class="pcat-labels">
+                      <td class="pcat-labels" data-label="Метки">
                         {% set is_kit = r.is_used_in_kit_form %}
                         {% if role_can_edit_catalog(current_user.role) and r.id %}
                           <div class="pcat-label-stack">
@@ -514,20 +578,20 @@
                       </td>
                     {% endif %}
                     {% if role_can_edit_catalog(current_user.role) and r.id %}
-                      <td class="pcat-num">
-                        <input form="row-edit-{{ r.id }}" name="price" type="text" inputmode="decimal" value="{{ '' if r.price is none else r.price }}" />
+                      <td class="pcat-num" data-label="Цена">
+                        <input form="row-edit-{{ r.id }}" name="price" type="text" inputmode="decimal" value="{{ '' if r.price is none else r.price }}" aria-label="Цена" />
                       </td>
                       {% if show_work %}
-                        <td class="pcat-num">
-                          <input form="row-edit-{{ r.id }}" name="master_pay" type="text" inputmode="decimal" value="{{ '' if r.master_pay is none else r.master_pay }}" />
+                        <td class="pcat-num" data-label="Работа">
+                          <input form="row-edit-{{ r.id }}" name="master_pay" type="text" inputmode="decimal" value="{{ '' if r.master_pay is none else r.master_pay }}" aria-label="Работа" />
                         </td>
                       {% endif %}
                       {% if show_expense_col %}
-                        <td class="pcat-num">
-                          <input form="row-edit-{{ r.id }}" name="fixed_expense" type="text" inputmode="decimal" value="{{ '' if r.fixed_expense is none else r.fixed_expense }}" />
+                        <td class="pcat-num" data-label="Расход">
+                          <input form="row-edit-{{ r.id }}" name="fixed_expense" type="text" inputmode="decimal" value="{{ '' if r.fixed_expense is none else r.fixed_expense }}" aria-label="Расход" />
                         </td>
                       {% endif %}
-                      <td class="pcat-active">
+                      <td class="pcat-active" data-label="Актуально">
                         <label>
                           <input form="row-edit-{{ r.id }}" name="is_active" type="checkbox" {% if r.is_active %}checked{% endif %} />
                           <span>{% if r.is_active %}да{% else %}нет{% endif %}</span>
@@ -559,14 +623,14 @@
                         </div>
                       </td>
                     {% else %}
-                      <td class="pcat-num">{% if r.price is not none %}{{ r.price }}{% else %}<span class="muted">—</span>{% endif %}</td>
+                      <td class="pcat-num" data-label="Цена">{% if r.price is not none %}{{ r.price }}{% else %}<span class="muted">—</span>{% endif %}</td>
                       {% if show_work %}
-                        <td class="pcat-num">{% if r.master_pay is not none %}{{ r.master_pay }}{% else %}<span class="muted">—</span>{% endif %}</td>
+                        <td class="pcat-num" data-label="Работа">{% if r.master_pay is not none %}{{ r.master_pay }}{% else %}<span class="muted">—</span>{% endif %}</td>
                       {% endif %}
                       {% if show_expense_col %}
-                        <td class="pcat-num">{% if r.fixed_expense is not none %}{{ r.fixed_expense }}{% else %}<span class="muted">—</span>{% endif %}</td>
+                        <td class="pcat-num" data-label="Расход">{% if r.fixed_expense is not none %}{{ r.fixed_expense }}{% else %}<span class="muted">—</span>{% endif %}</td>
                       {% endif %}
-                      <td class="pcat-active">{% if r.is_active %}да{% else %}<span class="muted">нет</span>{% endif %}</td>
+                      <td class="pcat-active" data-label="Актуально">{% if r.is_active %}да{% else %}<span class="muted">нет</span>{% endif %}</td>
                       {% if role_can_edit_catalog(current_user.role) %}
                         <td class="pcat-actions"><span class="muted">—</span></td>
                       {% endif %}
@@ -593,23 +657,23 @@
                         </div>
                       {% endif %}
                     </td>
-                    {% if show_size_col %}<td class="pcat-size"></td>{% endif %}
+                    {% if show_size_col %}<td class="pcat-size" data-label="Размер"></td>{% endif %}
                     {% if show_labels_col %}
-                      <td class="pcat-labels">
+                      <td class="pcat-labels" data-label="Метки">
                         <div class="pcat-label-stack">
                           <label><input form="new-row-{{ loop.index }}" type="checkbox" name="is_used_in_kit_form" />кальк</label>
                           <label><input form="new-row-{{ loop.index }}" type="checkbox" name="ignore_in_calc" />техн</label>
                         </div>
                       </td>
                     {% endif %}
-                    <td class="pcat-num"><input form="new-row-{{ loop.index }}" name="price" type="text" inputmode="decimal" /></td>
-                    {% if show_work %}<td class="pcat-num"><input form="new-row-{{ loop.index }}" name="master_pay" type="text" inputmode="decimal" /></td>{% endif %}
+                    <td class="pcat-num" data-label="Цена"><input form="new-row-{{ loop.index }}" name="price" type="text" inputmode="decimal" /></td>
+                    {% if show_work %}<td class="pcat-num" data-label="Работа"><input form="new-row-{{ loop.index }}" name="master_pay" type="text" inputmode="decimal" /></td>{% endif %}
                     {% if show_expense_col %}
-                      <td class="pcat-num">
+                      <td class="pcat-num" data-label="Расход">
                         <input form="new-row-{{ loop.index }}" name="fixed_expense" type="text" inputmode="decimal" value="0" />
                       </td>
                     {% endif %}
-                    <td class="pcat-active">
+                    <td class="pcat-active" data-label="Актуально">
                       <label>
                         <input form="new-row-{{ loop.index }}" name="is_active" type="checkbox" checked />
                         <span>да</span>

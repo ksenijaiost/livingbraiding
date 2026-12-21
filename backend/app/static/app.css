@@ -35,6 +35,69 @@
 
 .lb-card-subtle { background: #f8fafc; }
 .lb-card-info { background: #e2e8f0; border: 1px solid #94a3b8; }
+
+.lb-price-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.lb-price-sort-on,
+.lb-price-sort-off {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  text-decoration: none;
+  border: 1px solid #cbd5e1;
+}
+.lb-price-sort-on {
+  background: #0f172a;
+  color: #fff;
+  border-color: #0f172a;
+}
+.lb-price-sort-off {
+  background: #fff;
+  color: #0f172a;
+}
+.lb-price-svc-cards { display: none; }
+@media (max-width: 820px) {
+  .lb-price-svc-table { display: none; }
+  .lb-price-svc-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .lb-price-svc-card {
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px;
+    background: #fff;
+  }
+  .lb-price-svc-name {
+    font-weight: 650;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  .lb-price-svc-meta { font-size: 12px; margin-top: 4px; }
+  .lb-price-svc-prices { margin: 10px 0 0; }
+  .lb-price-svc-price-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 0;
+    border-top: 1px solid #f1f5f9;
+  }
+  .lb-price-svc-price-row dt { margin: 0; color: #475569; font-weight: 500; }
+  .lb-price-svc-price-row dd { margin: 0; font-weight: 600; text-align: right; }
+  .lb-price-svc-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+}
 .lb-card-ok { border-color: #bbf7d0; background: #f0fdf4; }
 .lb-nowrap { white-space: nowrap; }
 
