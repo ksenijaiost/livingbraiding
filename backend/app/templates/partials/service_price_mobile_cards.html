@@ -1,0 +1,46 @@
+<div class="lb-price-svc-cards">
+  {% for s in services %}
+    <article class="lb-price-svc-card">
+      <div class="lb-price-svc-name">{{ s.name }}</div>
+      <div class="lb-price-svc-meta muted">
+        {% if s.estimated_duration_minutes %}{{ s.estimated_duration_minutes }} мин{% endif %}
+        {% if not s.is_active %}{% if s.estimated_duration_minutes %} · {% endif %}неактивна{% endif %}
+      </div>
+      <dl class="lb-price-svc-prices">
+        {% for code in ['JUNIOR', 'MIDDLE', 'SENIOR'] %}
+          {% if code == 'JUNIOR' %}
+            {% set lo = s.price_junior_from %}{% set hi = s.price_junior_to %}
+          {% elif code == 'MIDDLE' %}
+            {% set lo = s.price_middle_from %}{% set hi = s.price_middle_to %}
+          {% else %}
+            {% set lo = s.price_senior_from %}{% set hi = s.price_senior_to %}
+          {% endif %}
+          <div class="lb-price-svc-price-row">
+            <dt>{{ ru_master_level(code)|capitalize }}</dt>
+            <dd>
+              {% if price_mobile_format %}
+                {% set vf = format_price_integer_rub(lo) %}
+                {% set vt = format_price_integer_rub(hi) %}
+                {% if vf and vt and vf != vt %}{{ vf }} – {{ vt }}
+                {% elif vf %}{{ vf }}
+                {% elif vt %}{{ vt }}
+                {% else %}<span class="muted">—</span>{% endif %}
+              {% else %}
+                {% if lo is not none and hi is not none and lo != hi %}{{ lo }} – {{ hi }}
+                {% elif lo is not none %}{{ lo }}
+                {% elif hi is not none %}{{ hi }}
+                {% else %}<span class="muted">—</span>{% endif %}
+              {% endif %}
+            </dd>
+          </div>
+        {% endfor %}
+      </dl>
+      {% if price_mobile_admin %}
+        <div class="lb-price-svc-actions">
+          <a href="/admin/catalog/services/{{ s.id }}/fields"><button type="button" class="secondary">Анкета</button></a>
+          <a href="/admin/catalog/services/{{ s.id }}/edit"><button type="button" class="secondary">Изменить</button></a>
+        </div>
+      {% endif %}
+    </article>
+  {% endfor %}
+</div>
