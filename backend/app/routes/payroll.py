@@ -317,6 +317,9 @@ def admin_payroll_fund_page(
         [r for r in all_user_rows if abs(float(r["balance"])) <= 0.0001],
         key=_row_sort,
     )
+    masters_balance_total = (
+        round(sum(float(m["balance"]) for m in master_rows_nonzero), 2) if master_rows_nonzero else 0.0
+    )
     payout_user_options: list[dict[str, Any]] = []
     for u in payout_users:
         payout_user_options.append({"user": u, "roles_ru": ru_user_roles_payout_suffix(get_roles_for_user(db, u.id))})
@@ -380,6 +383,7 @@ def admin_payroll_fund_page(
             current_user=current_user,
             master_rows_nonzero=master_rows_nonzero,
             master_rows_zero=master_rows_zero,
+            masters_balance_total=masters_balance_total,
             studio_balance=studio_bal,
             ledger_rows=ledger_rows,
             visit_id_by_service_id=visit_id_by_service_id,

@@ -24,7 +24,10 @@
 
     <div class="row">
       <div class="card" style="flex:1 1 280px; min-width:0; max-width:100%;">
-        <h3 style="margin-top:0;">Сальдо сотрудников</h3>
+        <div style="display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px 12px; margin-bottom:8px;">
+          <h3 style="margin:0;">Сальдо сотрудников</h3>
+          <p style="font-size:1.25rem; margin:0;"><strong>Всего: {{ "%.2f"|format(masters_balance_total) }} руб.</strong></p>
+        </div>
         {% if master_rows_nonzero or master_rows_zero %}
           <div class="lb-table-wrap">
           <table>
